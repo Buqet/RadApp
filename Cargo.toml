@@ -1,0 +1,30 @@
+[package]
+name = "radapp"
+version = "0.1.0"
+edition = "2021"
+description = "RadApp — загрузчик русификаторов для игр из репозитория Buqet/RadApp"
+repository = "https://github.com/Buqet/RadApp"
+keywords = ["russian", "localization", "games", "steam", "downloader"]
+categories = ["games"]
+
+[dependencies]
+# GUI: тёмное окно на чистом Rust (X11-бэкенд; для Wayland добавьте feature "wayland").
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"] }
+# HTTP (блокирующий клиент работает в фоновом потоке, rustls — без системного OpenSSL).
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+dirs = "7"
+sha2 = "0.11"
+
+# Нативный диалог выбора папки (Windows/macOS; в Linux — ручной ввод пути и Steam-поиск).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.15"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
