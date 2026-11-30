@@ -1,14 +1,14 @@
-//! Состояние приложения и главный цикл egui.
+//! Состояние RadApp и связь интерфейса Rune с фоновым worker.
 
 use crate::install::{InstalledRecord, InstalledState};
 use crate::manifest::{CatalogGame, Manifest};
 use crate::paths::{Config, Paths};
 use crate::steam;
 use crate::worker::{self, Event, Job};
-use eframe::egui;
+use rune::{AppHandle, TextEdit};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -18,7 +18,7 @@ pub enum View {
     Settings,
 }
 
-/// Выполняющаяся фоновая задача.
+/// Текущая фоновая операция.
 pub struct ActiveTask {
     pub label: String,
     pub phase: String,
@@ -40,18 +40,20 @@ pub struct RadApp {
     pub manifest: Option<Manifest>,
     pub catalog_error: Option<String>,
     pub installed: Vec<InstalledRecord>,
-    pub search: String,
+    pub search_edit: TextEdit,
+    pub catalog_url_edit: TextEdit,
+    pub steam_root_edit: TextEdit,
+    pub path_edit: TextEdit,
+    pub path_edit_game: Option<String>,
     pub view: View,
     pub task: Option<ActiveTask>,
     pub toast: Option<Toast>,
     /// Кэш автопоиска Steam: game_id → найденная папка (или None).
     pub steam_hits: HashMap<String, Option<PathBuf>>,
-    /// Тексты ручного ввода папок в карточках игр.
-    pub dir_edit: HashMap<String, String>,
     /// Пара (game_id, loc_id) с открытым подтверждением удаления.
     pub confirm_uninstall: Option<(String, String)>,
     job_tx: Sender<Job>,
-    event_rx: std::sync::mpsc::Receiver<Event>,
+    event_rx: Option<Receiver<Event>>,
 }
 
 impl RadApp {
@@ -60,48 +62,56 @@ impl RadApp {
         paths.ensure_dirs();
         let config = Config::load(&paths.config_file);
         let installed = InstalledState::load(&paths.installed_file).installed;
-        let handle = worker::spawn(paths.clone(), config.clone());
+        let worker = worker::spawn(paths.clone(), config.clone());
         let mut app = Self {
             paths,
+            catalog_url_edit: TextEdit::new(config.catalog_url.clone()),
+            steam_root_edit: TextEdit::new(config.steam_root.clone().unwrap_or_default()),
             config,
             manifest: None,
             catalog_error: None,
             installed,
-            search: String::new(),
+            search_edit: TextEdit::new(""),
+            path_edit: TextEdit::new(""),
+            path_edit_game: None,
             view: View::Catalog,
             task: None,
             toast: None,
             steam_hits: HashMap::new(),
-            dir_edit: HashMap::new(),
             confirm_uninstall: None,
-            job_tx: handle.jobs,
-            event_rx: handle.events,
+            job_tx: worker.jobs,
+            event_rx: Some(worker.events),
         };
         app.refresh_catalog();
         app
     }
 
-    /// Загрузить каталог заново (фоновая задача).
+    /// Передавать события worker в главный поток Rune без периодического polling.
+    pub fn start_event_bridge(&mut self, handle: AppHandle<RadApp>) {
+        let Some(events) = self.event_rx.take() else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("radapp-events".into())
+            .spawn(move || {
+                while let Ok(event) = events.recv() {
+                    handle.update(move |app, _tx| app.apply_event(event));
+                }
+            });
+    }
+
+    /// Загрузить каталог заново (в фоне).
     pub fn refresh_catalog(&mut self) {
         if self.task.is_some() {
             return;
         }
         self.catalog_error = None;
-        self.task = Some(ActiveTask {
-            label: "Загрузка каталога".into(),
-            phase: "Подключение…".into(),
-            bytes: 0,
-            total: None,
-            speed_bps: 0.0,
-            prev_bytes: 0,
-            prev_at: None,
-        });
-        let _ = self.job_tx.send(Job::FetchCatalog {
+        self.start_task("Загрузка каталога");
+        self.send_job(Job::FetchCatalog {
             url: self.config.catalog_url.clone(),
         });
     }
 
-    /// Поставить задачу в работу (вызывается перед send_job).
     pub fn start_task(&mut self, label: impl Into<String>) {
         self.task = Some(ActiveTask {
             label: label.into(),
@@ -118,60 +128,50 @@ impl RadApp {
         let _ = self.job_tx.send(job);
     }
 
-    fn poll_events(&mut self) {
-        while let Ok(event) = self.event_rx.try_recv() {
-            match event {
-                Event::CatalogLoaded(m) => {
-                    self.manifest = Some(*m);
-                    self.catalog_error = None;
-                }
-                Event::CatalogError(text) => {
-                    self.catalog_error = Some(text.clone());
-                    self.toast = Some(Toast { text, error: true });
-                }
-                Event::Phase(phase) => {
-                    if let Some(task) = &mut self.task {
-                        task.phase = phase;
-                    }
-                }
-                Event::Progress { bytes, total } => {
-                    if let Some(task) = &mut self.task {
-                        let now = Instant::now();
-                        if let Some(prev) = task.prev_at {
-                            let dt = now.duration_since(prev).as_secs_f64();
-                            if dt > 0.0 && bytes >= task.prev_bytes {
-                                let speed = (bytes - task.prev_bytes) as f64 / dt;
-                                if speed > 0.0 {
-                                    task.speed_bps = speed;
-                                }
-                            }
-                        }
-                        task.prev_at = Some(now);
-                        task.prev_bytes = bytes;
-                        task.bytes = bytes;
-                        if total.is_some() {
-                            task.total = total;
-                        }
-                    }
-                }
-                Event::Info(text) => {
-                    self.toast = Some(Toast { text, error: false });
-                }
-                Event::Error(text) => {
-                    self.toast = Some(Toast { text, error: true });
-                }
-                Event::Installed(record) => {
-                    let game_id = record.game_id.clone();
-                    self.installed.retain(|r| r.game_id != game_id);
-                    self.installed.push(*record);
-                }
-                Event::Uninstalled { game_id, .. } => {
-                    self.installed.retain(|r| r.game_id != game_id);
-                }
-                Event::TaskFinished => {
-                    self.task = None;
+    fn apply_event(&mut self, event: Event) {
+        match event {
+            Event::CatalogLoaded(manifest) => {
+                self.manifest = Some(*manifest);
+                self.catalog_error = None;
+            }
+            Event::CatalogError(text) => {
+                self.catalog_error = Some(text.clone());
+                self.toast = Some(Toast { text, error: true });
+            }
+            Event::Phase(phase) => {
+                if let Some(task) = &mut self.task {
+                    task.phase = phase;
                 }
             }
+            Event::Progress { bytes, total } => {
+                if let Some(task) = &mut self.task {
+                    let now = Instant::now();
+                    if let Some(prev) = task.prev_at {
+                        let dt = now.duration_since(prev).as_secs_f64();
+                        if dt > 0.0 && bytes >= task.prev_bytes {
+                            let speed = (bytes - task.prev_bytes) as f64 / dt;
+                            if speed > 0.0 {
+                                task.speed_bps = speed;
+                            }
+                        }
+                    }
+                    task.prev_at = Some(now);
+                    task.prev_bytes = bytes;
+                    task.bytes = bytes;
+                    if total.is_some() {
+                        task.total = total;
+                    }
+                }
+            }
+            Event::Info(text) => self.toast = Some(Toast { text, error: false }),
+            Event::Error(text) => self.toast = Some(Toast { text, error: true }),
+            Event::Installed(record) => {
+                let game_id = record.game_id.clone();
+                self.installed.retain(|r| r.game_id != game_id);
+                self.installed.push(*record);
+            }
+            Event::Uninstalled { game_id } => self.installed.retain(|r| r.game_id != game_id),
+            Event::TaskFinished => self.task = None,
         }
     }
 
@@ -179,7 +179,7 @@ impl RadApp {
         self.installed.iter().find(|r| r.game_id == game_id)
     }
 
-    /// Папка игры: сначала указанная вручную, затем автопоиск через Steam.
+    /// Папка игры: сначала указанная вручную, затем кэш автопоиска Steam.
     pub fn game_dir(&mut self, game: &CatalogGame) -> Option<PathBuf> {
         if let Some(dir) = self.config.manual_dirs.get(&game.id) {
             let dir = dir.trim();
@@ -201,7 +201,30 @@ impl RadApp {
         found
     }
 
-    /// Повторный поиск папки игры через Steam.
+    pub fn open_game(&mut self, game: &CatalogGame) {
+        let steam_path = self.game_dir(game).map(|path| path.display().to_string());
+        let path = self
+            .config
+            .manual_dirs
+            .get(&game.id)
+            .cloned()
+            .or(steam_path)
+            .unwrap_or_default();
+        self.path_edit = TextEdit::new(path);
+        self.path_edit_game = Some(game.id.clone());
+        self.view = View::Game(game.id.clone());
+    }
+
+    pub fn save_game_path(&mut self, game_id: &str) {
+        let value = self.path_edit.text.trim().to_owned();
+        if value.is_empty() {
+            self.config.manual_dirs.remove(game_id);
+        } else {
+            self.config.manual_dirs.insert(game_id.to_owned(), value);
+        }
+        self.save_config();
+    }
+
     pub fn recheck_steam(&mut self, game: &CatalogGame) -> Option<steam::SteamApp> {
         self.steam_hits.remove(&game.id);
         let found = game.steam_appid.and_then(|appid| {
@@ -211,6 +234,16 @@ impl RadApp {
         self.steam_hits
             .insert(game.id.clone(), found.as_ref().map(|a| a.path.clone()));
         found
+    }
+
+    pub fn sync_settings_edits(&mut self) {
+        self.config.catalog_url = self.catalog_url_edit.text.trim().to_owned();
+        self.config.steam_root = if self.steam_root_edit.text.trim().is_empty() {
+            None
+        } else {
+            Some(self.steam_root_edit.text.trim().to_owned())
+        };
+        self.steam_hits.clear();
     }
 
     pub fn save_config(&mut self) {
@@ -226,16 +259,5 @@ impl RadApp {
 impl Default for RadApp {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl eframe::App for RadApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_events();
-        if self.task.is_some() {
-            // Плавный прогресс, пока работает фоновая задача.
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        }
-        crate::ui::show(self, ctx);
     }
 }

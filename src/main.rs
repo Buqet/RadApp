@@ -11,11 +11,12 @@ mod manifest;
 mod net;
 mod paths;
 mod steam;
-mod theme;
 mod ui;
 mod vdf;
 mod worker;
 
+use app::RadApp;
+use rune::{App, AppSpec};
 use std::process::exit;
 
 fn main() {
@@ -36,25 +37,19 @@ fn main() {
         exit(run_check(&url));
     }
 
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("RadApp — загрузчик русификаторов")
-            .with_inner_size([1040.0, 700.0])
-            .with_min_inner_size([820.0, 540.0]),
-        ..Default::default()
-    };
-
-    if let Err(err) = eframe::run_native(
-        "RadApp",
-        options,
-        Box::new(|cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::RadApp::new()))
-        }),
-    ) {
-        eprintln!("Не удалось запустить RadApp: {err}");
-        exit(1);
-    }
+    let app = App::new(AppSpec::new(
+        "RadApp — загрузчик русификаторов",
+        (1040.0, 700.0),
+        RadApp::new,
+        ui::view,
+    ));
+    let handle = app.handle();
+    app.init(move || {
+        let mut state = RadApp::new();
+        state.start_event_bridge(handle);
+        state
+    })
+    .run();
 }
 
 /// Проверка каталога без графического интерфейса.

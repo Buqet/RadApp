@@ -12,7 +12,7 @@
 
 ## Сборка
 
-Нужен [Rust](https://rustup.rs) 1.75 или новее.
+Нужен [Rust](https://rustup.rs) 1.99.1 — версия фиксируется в `rust-toolchain.toml`, чтобы соответствовать закреплённой ревизии [Rune](https://github.com/anomalyco/rune). Rune пока находится в pre-release, поэтому зависимость и совместимые Cargo-патчи закреплены на коммите `33cf66c732ce38e3d3b0de5395bdc584c776d9bb`.
 
 ```bash
 git clone https://github.com/Buqet/RadApp.git
@@ -20,9 +20,9 @@ cd RadApp
 cargo run --release
 ```
 
-На Linux требуются системные библиотеки для GUI: `libxkbcommon`, `libxrandr`, `libxi`, `libxcursor`, `libxinerama` (см. `ci.yml` — там полный список пакетов для Ubuntu). Сборка по умолчанию использует X11; для Wayland добавьте feature `eframe/wayland`.
+Поддерживается только Windows x64. Для выбора папки игры используется системный диалог Windows; также можно указать путь вручную или выполнить поиск через Steam.
 
-Готовые сборки для Windows и Linux публикуются на странице [Releases](https://github.com/Buqet/RadApp/releases) — их собирает GitHub Actions при создании тега `v*`.
+Windows x64 сборки публикуются на странице [Releases](https://github.com/Buqet/RadApp/releases). Теги версий с суффиксом, например `v0.1.0-pre.1`, создают GitHub prerelease.
 
 ## Проверка без GUI
 
@@ -37,9 +37,9 @@ radapp --version          # версия
 1. Соберите архив русификатора (zip; внутри — файлы с путями относительно папки, куда они должны попасть).
 2. Загрузите архив в [Releases](https://github.com/Buqet/RadApp/releases/new) (например, тег `slime-rancher-1.4.4`).
 3. Посчитайте SHA-256 и размер архива:
-   ```bash
-   sha256sum slime-rancher-rus-1.4.4.zip
-   stat -c%s slime-rancher-rus-1.4.4.zip
+   ```powershell
+   (Get-FileHash .\slime-rancher-rus-1.4.4.zip -Algorithm SHA256).Hash.ToLower()
+   (Get-Item .\slime-rancher-rus-1.4.4.zip).Length
    ```
 4. Добавьте игру в [`localizations/manifest.json`](localizations/manifest.json):
 
@@ -109,12 +109,12 @@ radapp --version          # версия
 - «Удалить» восстанавливает бэкапы, удаляет добавленные файлы, пустые папки и запись из `installed.json`.
 - Переустановка сначала откатывает предыдущую версию русификатора.
 
-Данные приложения лежат в `%LOCALAPPDATA%/RadApp` (Windows), `~/.local/share/RadApp` (Linux), `~/Library/Application Support/RadApp` (macOS).
+Данные приложения лежат в `%LOCALAPPDATA%/RadApp`.
 
 ## CI
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — `cargo fmt --check` и `cargo test` на Ubuntu/Windows/macOS при каждом пуше.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml) — при пуше тега `v*` собирает `radapp-windows-x64.exe` и `radapp-linux-x64` и создаёт черновик релиза.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — форматирование, тесты и сборка только на Windows при каждом пуше и pull request.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml) — при пуше тега `v*` собирает `radapp-windows-x64.exe`; SemVer-теги с суффиксом публикуются как prerelease.
 
 ## Структура проекта
 
@@ -129,6 +129,5 @@ src/
 ├── steam.rs      — поиск игр по libraryfolders.vdf и appmanifest_*.acf
 ├── vdf.rs        — минимальный парсер Valve Data Format
 ├── paths.rs      — пути данных и конфигурация (config.json)
-├── theme.rs      — тёмно-красная тема egui
-└── ui/           — интерфейс: каталог, карточка игры, настройки
+└── ui/           — Rune-интерфейс: каталог, карточка игры, настройки и статус задач
 ```
