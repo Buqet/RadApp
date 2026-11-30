@@ -1,15 +1,15 @@
 [package]
 name = "radapp"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2021"
-description = "RadApp — загрузчик русификаторов для игр из репозитория Buqet/RadApp"
+description = "RadApp — загрузчик русификаторов для игр в Windows"
 repository = "https://github.com/Buqet/RadApp"
 keywords = ["russian", "localization", "games", "steam", "downloader"]
 categories = ["games"]
 
 [dependencies]
-# GUI: тёмное окно на чистом Rust (X11-бэкенд; для Wayland добавьте feature "wayland").
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"] }
+# Rune пока pre-release: закрепляем точную ревизию вместе с её совместимыми патчами.
+rune = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
 # HTTP (блокирующий клиент работает в фоновом потоке, rustls — без системного OpenSSL).
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -18,9 +18,21 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 dirs = "7"
 sha2 = "0.11"
 
-# Нативный диалог выбора папки (Windows/macOS; в Linux — ручной ввод пути и Steam-поиск).
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+# Нативный диалог выбора папки только в поддерживаемой Windows-версии.
+[target.'cfg(windows)'.dependencies]
 rfd = "0.15"
+
+# Патчи Rune нужны и приложению-потребителю: Cargo не наследует [patch.crates-io]
+# из Git-зависимости Rune. Все патчи должны быть на той же неизменяемой ревизии.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "33cf66c732ce38e3d3b0de5395bdc584c776d9bb" }
 
 [dev-dependencies]
 tempfile = "3"
