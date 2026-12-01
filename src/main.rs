@@ -7,6 +7,7 @@
 
 mod app;
 mod install;
+mod local_games;
 mod manifest;
 mod net;
 mod paths;
@@ -37,12 +38,15 @@ fn main() {
         exit(run_check(&url));
     }
 
-    let app = App::new(AppSpec::new(
-        "RadApp — загрузчик русификаторов",
-        (1040.0, 700.0),
-        RadApp::new,
-        ui::view,
-    ));
+    let app = App::new(AppSpec {
+        setup: Some(RadApp::load_assets),
+        ..AppSpec::new(
+            "RadApp — загрузчик русификаторов",
+            (1040.0, 700.0),
+            RadApp::new,
+            ui::view,
+        )
+    });
     let handle = app.handle();
     app.init(move || {
         let mut state = RadApp::new();

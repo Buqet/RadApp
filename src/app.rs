@@ -1,11 +1,12 @@
 //! Состояние RadApp и связь интерфейса Rune с фоновым worker.
 
 use crate::install::{InstalledRecord, InstalledState};
+use crate::local_games::LocalGame;
 use crate::manifest::{CatalogGame, Manifest};
 use crate::paths::{Config, Paths};
 use crate::steam;
 use crate::worker::{self, Event, Job};
-use rune::{AppHandle, TextEdit};
+use rune::{AppHandle, Image, ImageCache, TextEdit, Waker};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -15,6 +16,7 @@ use std::time::Instant;
 pub enum View {
     Catalog,
     Game(String),
+    LocalGame(String),
     Settings,
 }
 
@@ -38,6 +40,11 @@ pub struct RadApp {
     pub paths: Paths,
     pub config: Config,
     pub manifest: Option<Manifest>,
+    pub local_games: Vec<LocalGame>,
+    pub local_game_warnings: Vec<String>,
+    pub logo_image: Option<Image>,
+    pub cover_images: HashMap<String, Image>,
+    image_cache: Option<ImageCache>,
     pub catalog_error: Option<String>,
     pub installed: Vec<InstalledRecord>,
     pub search_edit: TextEdit,
@@ -62,6 +69,7 @@ impl RadApp {
         paths.ensure_dirs();
         let config = Config::load(&paths.config_file);
         let installed = InstalledState::load(&paths.installed_file).installed;
+        let (local_games, local_game_warnings) = crate::local_games::load_embedded();
         let worker = worker::spawn(paths.clone(), config.clone());
         let mut app = Self {
             paths,
@@ -69,6 +77,11 @@ impl RadApp {
             steam_root_edit: TextEdit::new(config.steam_root.clone().unwrap_or_default()),
             config,
             manifest: None,
+            local_games,
+            local_game_warnings,
+            logo_image: None,
+            cover_images: HashMap::new(),
+            image_cache: None,
             catalog_error: None,
             installed,
             search_edit: TextEdit::new(""),
@@ -84,6 +97,22 @@ impl RadApp {
         };
         app.refresh_catalog();
         app
+    }
+
+    /// Декодировать встроенные изображения и сохранить Rune-кэш на весь срок работы UI.
+    pub fn load_assets(&mut self, waker: Waker) {
+        let cache = ImageCache::new(waker);
+        self.logo_image = Some(cache.load_scaled(
+            include_bytes!("../assets/radapp-logo.png").as_slice(),
+            180.0,
+            2.0,
+        ));
+        self.cover_images = self
+            .local_games
+            .iter()
+            .map(|game| (game.id.clone(), cache.load_scaled(game.cover, 180.0, 2.0)))
+            .collect();
+        self.image_cache = Some(cache);
     }
 
     /// Передавать события worker в главный поток Rune без периодического polling.
@@ -201,6 +230,28 @@ impl RadApp {
         found
     }
 
+    /// Папка встроенной игры: вручную заданная либо найденная в Steam.
+    pub fn local_game_dir(&mut self, game: &LocalGame) -> Option<PathBuf> {
+        if let Some(dir) = self.config.manual_dirs.get(&game.id) {
+            let dir = dir.trim();
+            if !dir.is_empty() {
+                return Some(PathBuf::from(dir));
+            }
+        }
+        if let Some(hit) = self.steam_hits.get(&game.id) {
+            return hit.clone();
+        }
+        let found = game
+            .steam_appid
+            .and_then(|appid| {
+                let root = self.config.steam_root.as_deref().map(PathBuf::from);
+                steam::find_app(root.as_deref(), appid)
+            })
+            .map(|app| app.path);
+        self.steam_hits.insert(game.id.clone(), found.clone());
+        found
+    }
+
     pub fn open_game(&mut self, game: &CatalogGame) {
         let steam_path = self.game_dir(game).map(|path| path.display().to_string());
         let path = self
@@ -213,6 +264,22 @@ impl RadApp {
         self.path_edit = TextEdit::new(path);
         self.path_edit_game = Some(game.id.clone());
         self.view = View::Game(game.id.clone());
+    }
+
+    pub fn open_local_game(&mut self, game: &LocalGame) {
+        let steam_path = self
+            .local_game_dir(game)
+            .map(|path| path.display().to_string());
+        let path = self
+            .config
+            .manual_dirs
+            .get(&game.id)
+            .cloned()
+            .or(steam_path)
+            .unwrap_or_default();
+        self.path_edit = TextEdit::new(path);
+        self.path_edit_game = Some(game.id.clone());
+        self.view = View::LocalGame(game.id.clone());
     }
 
     pub fn save_game_path(&mut self, game_id: &str) {
@@ -233,6 +300,17 @@ impl RadApp {
         });
         self.steam_hits
             .insert(game.id.clone(), found.as_ref().map(|a| a.path.clone()));
+        found
+    }
+
+    pub fn recheck_local_steam(&mut self, game: &LocalGame) -> Option<steam::SteamApp> {
+        self.steam_hits.remove(&game.id);
+        let found = game.steam_appid.and_then(|appid| {
+            let root = self.config.steam_root.as_deref().map(PathBuf::from);
+            steam::find_app(root.as_deref(), appid)
+        });
+        self.steam_hits
+            .insert(game.id.clone(), found.as_ref().map(|app| app.path.clone()));
         found
     }
 

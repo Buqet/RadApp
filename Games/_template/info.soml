@@ -1,0 +1,15 @@
+# Шаблон: замените значения и переименуйте каталог, например в "Manor Lords".
+# Расширение .soml сохраняется, содержимое — TOML.
+schema = 1
+id = "template-game"
+title = "Замените названием игры"
+cover = "cover.jpg"
+# steam_appid = 123456
+
+[[localizations]]
+id = "template-localization"
+version = "0.0.0"
+game_version = "Укажите совместимую версию игры"
+# title = "Дополнительный вариант названия"
+# description = "Краткое описание локализации"
+# source = "Автор или источник"

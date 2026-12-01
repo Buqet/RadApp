@@ -1,0 +1,13 @@
+# Шаблон намеренно невалиден для установки: замените URL и нулевой SHA-256.
+schema = 1
+
+[[recipes]]
+localization_id = "template-localization"
+url = ""
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+format = "zip"
+# install_path = ""  # ZIP распакуется в корень игры; у raw поле обязательно.
+required_files = ["Game.exe"] # Замените на реальный файл, уникальный для игры.
+# version_file = "version.txt"
+# version_contains = "1.0.0" # Укажите вместе с version_file.
+# max_download_bytes = 104857600

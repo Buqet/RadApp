@@ -40,7 +40,7 @@ impl Manifest {
                 })
                 .collect()
         };
-        out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        out.sort_by_key(|game| game.title.to_lowercase());
         out
     }
 }

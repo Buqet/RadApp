@@ -1,9 +1,9 @@
 //! HTTP-клиент и загрузка файлов с прогрессом.
 
 use sha2::Digest;
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const USER_AGENT: &str = concat!(
@@ -16,6 +16,13 @@ pub fn http_client() -> reqwest::blocking::Client {
     reqwest::blocking::ClientBuilder::new()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.url().scheme() == "https" && attempt.previous().len() < 10 {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .expect("не удалось создать HTTP-клиент")
 }
@@ -98,6 +105,100 @@ pub fn download_to_file<F: FnMut(u64, Option<u64>)>(
         .map_err(|e| format!("не удалось записать файл: {e}"))?;
     (writer.progress)(writer.downloaded, total);
     Ok(copied)
+}
+
+/// HTTPS-only загрузка с жёстким лимитом размера. Данные пишутся во временный файл
+/// и становятся кэшем только после полного успешного ответа.
+pub fn download_to_file_limited<F: FnMut(u64, Option<u64>)>(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    dest: &Path,
+    max_bytes: u64,
+    mut progress: F,
+) -> Result<u64, String> {
+    let url = reqwest::Url::parse(url).map_err(|e| format!("некорректный URL: {e}"))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("разрешены только HTTPS URL без учётных данных".into());
+    }
+    if max_bytes == 0 {
+        return Err("лимит загрузки должен быть больше нуля".into());
+    }
+
+    let mut response = client.get(url).send().map_err(|e| format!("сеть: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("сервер вернул {status}"));
+    }
+    if response.url().scheme() != "https" {
+        return Err("сервер перенаправил загрузку на адрес без HTTPS".into());
+    }
+    let total = response.content_length();
+    if total.is_some_and(|size| size > max_bytes) {
+        return Err(format!("размер загрузки превышает лимит {max_bytes} байт"));
+    }
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("не удалось создать папку {}: {e}", parent.display()))?;
+        }
+    }
+    let mut part_name = dest.as_os_str().to_os_string();
+    part_name.push(".part");
+    let part = PathBuf::from(part_name);
+    let _ = fs::remove_file(&part);
+
+    let result = (|| -> Result<u64, String> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .map_err(|e| format!("не удалось создать временный файл {}: {e}", part.display()))?;
+        let mut writer = BufWriter::new(file);
+        let mut downloaded = 0u64;
+        let mut last_report = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = response
+                .read(&mut buffer)
+                .map_err(|e| format!("загрузка прервана: {e}"))?;
+            if read == 0 {
+                break;
+            }
+            downloaded = downloaded
+                .checked_add(read as u64)
+                .ok_or_else(|| "размер загрузки переполнен".to_owned())?;
+            if downloaded > max_bytes {
+                return Err(format!("загрузка превысила лимит {max_bytes} байт"));
+            }
+            writer
+                .write_all(&buffer[..read])
+                .map_err(|e| format!("не удалось записать файл: {e}"))?;
+            if downloaded.saturating_sub(last_report) >= 128 * 1024 {
+                last_report = downloaded;
+                progress(downloaded, total);
+            }
+        }
+        writer
+            .flush()
+            .map_err(|e| format!("не удалось записать файл: {e}"))?;
+        drop(writer);
+        if dest.exists() {
+            fs::remove_file(dest)
+                .map_err(|e| format!("не удалось заменить кэш {}: {e}", dest.display()))?;
+        }
+        fs::rename(&part, dest)
+            .map_err(|e| format!("не удалось сохранить {}: {e}", dest.display()))?;
+        progress(downloaded, total);
+        Ok(downloaded)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
 }
 
 /// SHA-256 файла в виде hex-строки.

@@ -1,9 +1,13 @@
 //! Интерфейс RadApp на Rune: каталог, карточка игры и настройки.
 
 use crate::app::{RadApp, Toast, View};
+use crate::local_games::{LocalGame, LocalLocalization};
 use crate::manifest::{ArchiveFormat, CatalogGame, Localization};
 use crate::worker::Job;
-use rune::{col, el, row, text, text_input, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx};
+use rune::{
+    col, el, row, text, text_input, Cx, El, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx,
+};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -97,10 +101,25 @@ pub fn view(app: &RadApp, _cx: &mut Cx<RadApp>) -> El {
                 .child(match app.view.clone() {
                     View::Catalog => catalog_view(app),
                     View::Game(id) => game_view(app, &id),
+                    View::LocalGame(id) => local_game_view(app, &id),
                     View::Settings => settings_view(app),
                 }),
         )
         .child(bottom_bar(app))
+}
+
+fn brand_logo(app: &RadApp) -> El {
+    if let Some(image) = &app.logo_image {
+        return el()
+            .key("radapp-logo-image")
+            .size(128.0, 44.0)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+    }
+    let p = palette();
+    row()
+        .gap(0.0)
+        .child(label("RAD", 21.0, 800.0, p.accent))
+        .child(label("APP", 21.0, 800.0, p.text))
 }
 
 fn top_bar(app: &RadApp) -> El {
@@ -132,8 +151,7 @@ fn top_bar(app: &RadApp) -> El {
                 .key("brand")
                 .center_y()
                 .gap(8.0)
-                .child(label("RAD", 21.0, 800.0, p.accent))
-                .child(label("APP", 21.0, 800.0, p.text))
+                .child(brand_logo(app))
                 .child(label("загрузчик русификаторов", 12.5, 400.0, p.muted)),
         )
         .child(
@@ -168,6 +186,151 @@ fn top_bar(app: &RadApp) -> El {
 }
 
 fn catalog_view(app: &RadApp) -> El {
+    let p = palette();
+    let mut sections = Vec::new();
+    if app.local_games.is_empty() {
+        sections.push(card([
+            label("Локальные пакеты Games", 17.0, 700.0, p.text),
+            label(
+                "Подготовьте каталог Games/<игра>/ с cover.jpg, info.soml и local.rad, затем пересоберите RadApp.",
+                12.5,
+                400.0,
+                p.muted,
+            ),
+        ]));
+    } else {
+        sections.push(label("Встроенные локализации", 18.0, 700.0, p.text));
+        let query = app.search_edit.text.trim().to_lowercase();
+        let games = app
+            .local_games
+            .iter()
+            .filter(|game| {
+                query.is_empty()
+                    || game.title.to_lowercase().contains(&query)
+                    || game.id.to_lowercase().contains(&query)
+            })
+            .collect::<Vec<_>>();
+        if games.is_empty() {
+            sections.push(card([label(
+                "Встроенные игры не найдены по запросу.",
+                13.0,
+                400.0,
+                p.muted,
+            )]));
+        } else {
+            sections.push(
+                col()
+                    .key("embedded-games")
+                    .w_full()
+                    .gap(8.0)
+                    .children(games.into_iter().map(|game| local_game_card(app, game))),
+            );
+        }
+    }
+    if !app.local_game_warnings.is_empty() {
+        let warnings = app
+            .local_game_warnings
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>();
+        sections.push(card(
+            std::iter::once(label(
+                "Некоторые папки Games не подключены",
+                14.0,
+                700.0,
+                p.yellow,
+            ))
+            .chain(
+                warnings
+                    .into_iter()
+                    .map(|warning| label(warning, 12.0, 400.0, p.muted)),
+            ),
+        ));
+    }
+    sections.push(remote_catalog_view(app));
+    col().w_full().gap(12.0).children(sections)
+}
+
+fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
+    let p = palette();
+    let id = game.id.clone();
+    let game_versions = game
+        .localizations
+        .iter()
+        .map(|localization| format!("v{}", localization.game_version))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let translation_versions = game
+        .localizations
+        .iter()
+        .map(|localization| format!("v{}", localization.version))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut details = vec![
+        label(&game.title, 17.0, 700.0, p.text),
+        label(
+            format!("Для игры: {}", game_versions.join(", ")),
+            12.5,
+            500.0,
+            p.muted,
+        ),
+        label(
+            format!("Версия перевода: {}", translation_versions.join(", ")),
+            12.5,
+            400.0,
+            p.muted,
+        ),
+    ];
+    if let Some(record) = app.installed_for(&game.id) {
+        details.push(label(
+            format!("Установлен перевод v{}", record.version),
+            12.5,
+            600.0,
+            p.green,
+        ));
+    }
+    card([row()
+        .key(format!("embedded-game-row-{}", game.id))
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .child(cover_thumb(app, &game.id, 76.0, 104.0))
+        .child(col().grow(1.0).gap(4.0).children(details))
+        .child(button(
+            &format!("open-local-game-{}", game.id),
+            "Открыть →",
+            true,
+            move |state, _| {
+                let selected = state
+                    .local_games
+                    .iter()
+                    .find(|candidate| candidate.id == id)
+                    .cloned();
+                if let Some(game) = selected {
+                    state.open_local_game(&game);
+                }
+            },
+        ))])
+}
+
+fn cover_thumb(app: &RadApp, game_id: &str, width: f32, height: f32) -> El {
+    let p = palette();
+    let frame = el()
+        .key(format!("cover-{game_id}"))
+        .size(width, height)
+        .radius(6.0)
+        .fill(p.panel);
+    if let Some(image) = app.cover_images.get(game_id) {
+        frame.pixels_fit(image.pixels(), SurfaceFit::Fill)
+    } else {
+        frame
+    }
+}
+
+fn remote_catalog_view(app: &RadApp) -> El {
     let p = palette();
     if app.manifest.is_none() {
         if let Some(error) = &app.catalog_error {
@@ -280,6 +443,332 @@ fn catalog_view(app: &RadApp) -> El {
                     },
                 ))])
         }))
+}
+
+fn local_game_view(app: &RadApp, game_id: &str) -> El {
+    let p = palette();
+    let Some(game) = app
+        .local_games
+        .iter()
+        .find(|candidate| candidate.id == game_id)
+        .cloned()
+    else {
+        return card([
+            label("Встроенный пакет не найден.", 14.0, 500.0, p.muted),
+            button(
+                "back-to-catalog",
+                "← Каталог",
+                false,
+                |state, _| state.view = View::Catalog,
+            ),
+        ]);
+    };
+
+    let current_dir = app
+        .config
+        .manual_dirs
+        .get(&game.id)
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            app.steam_hits
+                .get(&game.id)
+                .and_then(|hit| hit.as_ref())
+                .map(|path| path.display().to_string())
+        });
+    let have_dir = current_dir.is_some();
+    let game_versions = game
+        .localizations
+        .iter()
+        .map(|localization| format!("v{}", localization.game_version))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut sections = vec![
+        button(
+            "back-to-catalog",
+            "← Каталог",
+            false,
+            |state, _| state.view = View::Catalog,
+        ),
+        card([row()
+            .w_full()
+            .center_y()
+            .gap(14.0)
+            .child(cover_thumb(app, &game.id, 150.0, 206.0))
+            .child(
+                col()
+                    .grow(1.0)
+                    .gap(6.0)
+                    .child(label(&game.title, 23.0, 750.0, p.text))
+                    .child(label(
+                        format!(
+                            "Перевод рассчитан на игру версии {}",
+                            game_versions.join(", ")
+                        ),
+                        13.0,
+                        500.0,
+                        p.accent,
+                    ))
+                    .child(label(
+                        format!("Доступно локализаций: {}", game.localizations.len()),
+                        12.5,
+                        400.0,
+                        p.muted,
+                    )),
+            )]),
+    ];
+    sections.push(local_folder_card(app, &game, current_dir.as_deref()));
+    sections.push(label("Локализации", 18.0, 700.0, p.text));
+    sections.extend(
+        game.localizations
+            .iter()
+            .map(|localization| local_localization_card(app, &game, localization, have_dir)),
+    );
+    col().w_full().gap(9.0).children(sections)
+}
+
+fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) -> El {
+    let p = palette();
+    let game_id = game.id.clone();
+    let path_input = text_input(&app.path_edit, TextStyle::new(13.0, 400.0))
+        .key("game-folder-path")
+        .label("Папка игры")
+        .single_line()
+        .w_full()
+        .h(38.0)
+        .padding(8.0)
+        .radius(7.0)
+        .fill(p.bg)
+        .border(1.0, p.border)
+        .placeholder("Например: D:\\Games\\Slime Rancher", p.muted)
+        .on_edit(|state: &mut RadApp| &mut state.path_edit);
+    let mut actions = Vec::new();
+    if game.steam_appid.is_some() {
+        let game_for_steam = game.clone();
+        actions.push(button(
+            "find-steam-game",
+            "Найти через Steam",
+            false,
+            move |state, _| {
+                let found = state.recheck_local_steam(&game_for_steam);
+                state.toast = Some(match found {
+                    Some(app) => Toast {
+                        text: format!("Найдено в Steam: {} — {}", app.name, app.path.display()),
+                        error: false,
+                    },
+                    None => Toast {
+                        text: "Steam: игра не найдена".into(),
+                        error: true,
+                    },
+                });
+            },
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let browse_id = game_id.clone();
+        actions.push(button(
+            "browse-game-folder",
+            "Выбрать папку…",
+            false,
+            move |state, _| {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Выберите папку игры")
+                    .pick_folder()
+                {
+                    state.path_edit = TextEdit::new(path.display().to_string());
+                    state.save_game_path(&browse_id);
+                }
+            },
+        ));
+    }
+    actions.push(button(
+        "save-game-folder",
+        "Сохранить путь",
+        true,
+        move |state, _| state.save_game_path(&game_id),
+    ));
+    card([
+        label("Папка игры", 15.0, 700.0, p.text),
+        label(
+            current_dir
+                .map(|path| format!("Указана: {path}"))
+                .unwrap_or_else(|| "Не найдена — выберите папку игры перед установкой.".into()),
+            12.5,
+            400.0,
+            if current_dir.is_some() {
+                p.green
+            } else {
+                p.muted
+            },
+        ),
+        path_input,
+        row().w_full().gap(8.0).children(actions),
+    ])
+}
+
+fn local_localization_card(
+    app: &RadApp,
+    game: &LocalGame,
+    loc: &LocalLocalization,
+    have_dir: bool,
+) -> El {
+    let p = palette();
+    let installed = app
+        .installed_for(&game.id)
+        .map(|record| (record.loc_id.clone(), record.version.clone()));
+    let installed_this = installed.as_ref().is_some_and(|(id, _)| id == &loc.id);
+    let other_version = installed
+        .as_ref()
+        .filter(|(id, _)| id != &loc.id)
+        .map(|(_, version)| version.clone());
+    let busy = app.task.is_some();
+    let key = format!("{}-{}", game.id, loc.id);
+    let mut rows = vec![row()
+        .center_y()
+        .gap(7.0)
+        .child(label(
+            format!("Перевод v{}", loc.version),
+            15.0,
+            700.0,
+            p.accent,
+        ))
+        .child(label(
+            loc.title.as_deref().unwrap_or(""),
+            14.0,
+            600.0,
+            p.text,
+        ))];
+    rows.push(label(
+        format!("Для версии игры v{}", loc.game_version),
+        13.0,
+        500.0,
+        p.text,
+    ));
+    if let Some(source) = loc.source.as_deref() {
+        rows.push(label(format!("Источник: {source}"), 12.0, 400.0, p.muted));
+    }
+    if let Some(description) = loc.description.as_deref() {
+        rows.push(label(description, 13.0, 400.0, p.muted));
+    }
+    if !loc.required_files.is_empty() {
+        rows.push(label(
+            format!("Проверит файлы: {}", loc.required_files.join(", ")),
+            12.0,
+            400.0,
+            p.muted,
+        ));
+    }
+    if let (Some(path), Some(needle)) = (&loc.version_file, &loc.version_contains) {
+        rows.push(label(
+            format!("Проверка версии: {path} содержит «{needle}»"),
+            12.0,
+            400.0,
+            p.muted,
+        ));
+    }
+    if let Some(version) = other_version {
+        rows.push(label(
+            format!("Установлен другой перевод v{version}"),
+            12.0,
+            500.0,
+            p.yellow,
+        ));
+    }
+
+    let mut actions = Vec::new();
+    if installed_this {
+        let confirmed = app
+            .confirm_uninstall
+            .as_ref()
+            .is_some_and(|(game_id, loc_id)| game_id == &game.id && loc_id == &loc.id);
+        if confirmed {
+            let game_id = game.id.clone();
+            actions.push(button(
+                &format!("confirm-uninstall-{key}"),
+                "Точно удалить?",
+                false,
+                move |state, _| {
+                    if state.task.is_some() {
+                        return;
+                    }
+                    if let Some(record) = state.installed_for(&game_id).cloned() {
+                        state.start_task("Удаление русификатора");
+                        state.send_job(Job::Uninstall { record });
+                    }
+                    state.confirm_uninstall = None;
+                },
+            ));
+            actions.push(button(
+                &format!("cancel-uninstall-{key}"),
+                "Отмена",
+                false,
+                |state, _| state.confirm_uninstall = None,
+            ));
+        } else {
+            let game_id = game.id.clone();
+            let loc_id = loc.id.clone();
+            actions.push(button(
+                &format!("uninstall-{key}"),
+                "Удалить",
+                false,
+                move |state, _| {
+                    if !busy {
+                        state.confirm_uninstall = Some((game_id.clone(), loc_id.clone()));
+                    }
+                },
+            ));
+        }
+    }
+    let game_copy = game.clone();
+    let localization = loc.clone();
+    actions.push(button(
+        &format!("install-local-rad-{key}"),
+        if installed_this {
+            "Переустановить после удаления"
+        } else if installed.is_some() {
+            "Удалить текущий перевод первым"
+        } else {
+            "Установить"
+        },
+        true,
+        move |state, _| {
+            if state.task.is_some() {
+                return;
+            }
+            if state.installed_for(&game_copy.id).is_some() {
+                state.toast = Some(Toast {
+                    text: "Сначала нажмите «Удалить» у установленной локализации, затем установите новую.".into(),
+                    error: true,
+                });
+                return;
+            }
+            if !have_dir {
+                return;
+            }
+            if let Some(game_dir) = state.local_game_dir(&game_copy) {
+                let extension = if localization.format == ArchiveFormat::Zip {
+                    "zip"
+                } else {
+                    "raw"
+                };
+                let cache_file = state
+                    .paths
+                    .cache_file(&game_copy.id, &localization.id, extension);
+                state.start_task(format!("{} v{}", game_copy.title, localization.version));
+                state.send_job(Job::InstallLocal(crate::worker::LocalInstall {
+                    game_id: game_copy.id.clone(),
+                    game_title: game_copy.title.clone(),
+                    game_dir,
+                    loc: localization.clone(),
+                    cache_file,
+                }));
+            }
+        },
+    ));
+    rows.push(row().w_full().gap(8.0).children(actions));
+    card(rows).key(format!("localization-{key}"))
 }
 
 fn game_view(app: &RadApp, game_id: &str) -> El {
