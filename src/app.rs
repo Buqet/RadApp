@@ -43,6 +43,7 @@ pub struct RadApp {
     pub local_games: Vec<LocalGame>,
     pub local_game_warnings: Vec<String>,
     pub logo_image: Option<Image>,
+    pub hero_image: Option<Image>,
     pub cover_images: HashMap<String, Image>,
     image_cache: Option<ImageCache>,
     pub catalog_error: Option<String>,
@@ -80,6 +81,7 @@ impl RadApp {
             local_games,
             local_game_warnings,
             logo_image: None,
+            hero_image: None,
             cover_images: HashMap::new(),
             image_cache: None,
             catalog_error: None,
@@ -105,6 +107,11 @@ impl RadApp {
         self.logo_image = Some(cache.load_scaled(
             include_bytes!("../assets/radapp-logo.png").as_slice(),
             180.0,
+            2.0,
+        ));
+        self.hero_image = Some(cache.load_scaled(
+            include_bytes!("../assets/library-hero.jpg").as_slice(),
+            640.0,
             2.0,
         ));
         self.cover_images = self

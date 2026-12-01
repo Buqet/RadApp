@@ -90,7 +90,7 @@ pub struct Config {
     /// Оформление интерфейса: dark, midnight или light.
     #[serde(default = "default_ui_theme")]
     pub ui_theme: String,
-    /// Акцентный цвет интерфейса: ember, violet, cyan, mint или amber.
+    /// Акцентный цвет интерфейса: lime, ember, violet, cyan, mint или amber.
     #[serde(default = "default_ui_accent")]
     pub ui_accent: String,
     /// Компактная плотность карточек и отступов.
@@ -110,7 +110,7 @@ fn default_ui_theme() -> String {
 }
 
 fn default_ui_accent() -> String {
-    "ember".to_owned()
+    "lime".to_owned()
 }
 
 impl Default for Config {
@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(cfg.catalog_url, DEFAULT_CATALOG_URL);
         assert!(cfg.steam_root.is_none());
         assert_eq!(cfg.ui_theme, "dark");
-        assert_eq!(cfg.ui_accent, "ember");
+        assert_eq!(cfg.ui_accent, "lime");
         assert!(!cfg.compact_ui);
         assert!(!cfg.reduce_motion);
         cfg.manual_dirs
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(cfg.catalog_url, DEFAULT_CATALOG_URL);
         assert_eq!(cfg.manual_dirs.get("g").unwrap(), "/games/g");
         assert_eq!(cfg.ui_theme, "dark");
-        assert_eq!(cfg.ui_accent, "ember");
+        assert_eq!(cfg.ui_accent, "lime");
         assert!(!cfg.compact_ui);
         assert!(!cfg.reduce_motion);
     }

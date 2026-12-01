@@ -20,6 +20,7 @@ struct Palette {
     text: rune::Color,
     muted: rune::Color,
     accent: rune::Color,
+    accent_text: rune::Color,
     green: rune::Color,
     yellow: rune::Color,
     red: rune::Color,
@@ -29,22 +30,37 @@ fn palette(app: &RadApp) -> Palette {
     let color = |value| rune::color::hex(value).expect("valid RadApp palette color");
     let (bg, panel, card, border, text, muted) = match app.config.ui_theme.as_str() {
         "midnight" => (
-            "#0C111B", "#121A28", "#172235", "#29374B", "#EEF3FB", "#A2AEC0",
+            "#071018", "#0C1921", "#10232B", "#1D3A3D", "#EFF7F2", "#99ADB0",
         ),
         "light" => (
-            "#F4F5F8", "#FFFFFF", "#FFFFFF", "#DDE1E9", "#202530", "#6F7785",
+            "#F3F6F1", "#FFFFFF", "#FFFFFF", "#D9E2D9", "#17221B", "#64736B",
         ),
         _ => (
-            "#121116", "#1A191F", "#211F27", "#393640", "#F0EDF4", "#AAA5B1",
+            "#090D10", "#0E1418", "#141D21", "#25343A", "#F1F5EF", "#99A6A5",
         ),
     };
     let accent = match app.config.ui_accent.as_str() {
+        "lime" => "#C4F36B",
+        "ember" => "#F05A46",
         "violet" => "#A884F7",
         "cyan" => "#4CC9F0",
         "mint" => "#51D0A5",
         "amber" => "#F1B94E",
         _ => "#F05A46",
     };
+    let accent_text = color(if app.config.ui_theme == "light" {
+        match app.config.ui_accent.as_str() {
+            "lime" => "#4A6A1C",
+            "ember" => "#A9362A",
+            "violet" => "#634197",
+            "cyan" => "#0D637E",
+            "mint" => "#096344",
+            "amber" => "#765500",
+            _ => "#A9362A",
+        }
+    } else {
+        accent
+    });
     Palette {
         bg: color(bg),
         panel: color(panel),
@@ -53,6 +69,7 @@ fn palette(app: &RadApp) -> Palette {
         text: color(text),
         muted: color(muted),
         accent: color(accent),
+        accent_text,
         green: color(if app.config.ui_theme == "light" {
             "#258650"
         } else {
@@ -102,15 +119,15 @@ fn card(app: &RadApp, children: impl IntoIterator<Item = El>) -> El {
         .gap(if compact { 5.0 } else { 9.0 })
         .padding(if compact { 12.0 } else { 18.0 })
         .fill(p.card)
-        .radius(if compact { 11.0 } else { 15.0 })
+        .radius(if compact { 14.0 } else { 18.0 })
         .border(1.0, p.border)
         .shadow(
-            5.0,
-            18.0,
+            8.0,
+            30.0,
             rune::Color::BLACK.alpha(if app.config.ui_theme == "light" {
                 0.07
             } else {
-                0.20
+                0.28
             }),
         )
         .continuous_corners()
@@ -124,8 +141,8 @@ where
     F: Fn(&mut RadApp, &mut Tx) + 'static,
 {
     let p = palette(app);
-    let fill = if primary { p.accent } else { p.panel };
-    let ink = if primary && app.config.ui_accent == "amber" {
+    let fill = if primary { p.accent } else { p.card };
+    let ink = if primary && matches!(app.config.ui_accent.as_str(), "lime" | "amber") {
         color_hex("#23202A")
     } else if primary && matches!(app.config.ui_accent.as_str(), "cyan" | "mint") {
         color_hex("#10212A")
@@ -138,16 +155,17 @@ where
         .role("button")
         .label(title.to_owned())
         .focusable(true)
-        .h(if app.config.compact_ui { 34.0 } else { 39.0 })
-        .px(if app.config.compact_ui { 12.0 } else { 15.0 })
+        .h(if app.config.compact_ui { 36.0 } else { 42.0 })
+        .px(if app.config.compact_ui { 14.0 } else { 18.0 })
         .center()
-        .radius(10.0)
+        .radius(12.0)
         .fill(fill)
         .border(1.0, if primary { p.accent } else { p.border })
-        .hover_fill(fill.mix(rune::Color::WHITE, 0.08))
-        .press_fill(fill.mix(rune::Color::BLACK, 0.12))
-        .hover_border(p.accent.mix(rune::Color::WHITE, 0.14))
+        .hover_fill(fill.mix(rune::Color::WHITE, if primary { 0.11 } else { 0.05 }))
+        .press_fill(fill.mix(rune::Color::BLACK, 0.14))
+        .hover_border(p.accent.mix(rune::Color::WHITE, 0.20))
         .motion(style_motion(app))
+        .transition(presence_transition(app))
         .on_press_tx(action)
         .child(label(title.to_owned(), 13.5, 600.0, ink).a11y_hidden())
 }
@@ -164,35 +182,181 @@ pub fn view(app: &RadApp, _cx: &mut Cx<RadApp>) -> El {
         View::LocalGame(id) => format!("local-game-{id}"),
         View::Settings => "settings".to_owned(),
     };
-    col()
+    row()
         .key("radapp-root")
         .w_full()
         .h_full()
         .fill(p.bg)
-        .child(top_bar(app))
+        .child(sidebar(app))
         .child(
             col()
-                .key("radapp-content")
+                .key("workspace")
                 .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .padding(if app.config.compact_ui { 13.0 } else { 22.0 })
-                .gap(if app.config.compact_ui { 8.0 } else { 13.0 })
+                .h_full()
                 .fill(p.bg)
+                .child(top_bar(app))
                 .child(
                     col()
-                        .key(format!("page-{page_key}"))
-                        .w_full()
-                        .transition(presence_transition(app))
-                        .child(match app.view.clone() {
-                            View::Catalog => catalog_view(app),
-                            View::Game(id) => game_view(app, &id),
-                            View::LocalGame(id) => local_game_view(app, &id),
-                            View::Settings => settings_view(app),
-                        }),
+                        .key("radapp-content")
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(ScrollSpec::default())
+                        .padding(if app.config.compact_ui { 16.0 } else { 24.0 })
+                        .gap(if app.config.compact_ui { 10.0 } else { 16.0 })
+                        .fill(p.bg)
+                        .child(
+                            col()
+                                .key(format!("page-{page_key}"))
+                                .w_full()
+                                .transition(presence_transition(app))
+                                .child(match app.view.clone() {
+                                    View::Catalog => catalog_view(app),
+                                    View::Game(id) => game_view(app, &id),
+                                    View::LocalGame(id) => local_game_view(app, &id),
+                                    View::Settings => settings_view(app),
+                                }),
+                        ),
+                )
+                .child(bottom_bar(app)),
+        )
+}
+
+fn nav_entry<F>(app: &RadApp, key: &str, marker: &str, title: &str, active: bool, action: F) -> El
+where
+    F: Fn(&mut RadApp, &mut Tx) + 'static,
+{
+    let p = palette(app);
+    let active_fill = p.accent.alpha(0.12);
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .focusable(true)
+        .w_full()
+        .h(45.0)
+        .px(9.0)
+        .center_y()
+        .gap(10.0)
+        .radius(12.0)
+        .fill(if active { active_fill } else { p.panel })
+        .border(
+            1.0,
+            if active {
+                p.accent.alpha(0.24)
+            } else {
+                p.panel
+            },
+        )
+        .hover_fill(if active { active_fill } else { p.card })
+        .motion(style_motion(app))
+        .transition(presence_transition(app))
+        .on_press_tx(action)
+        .child(
+            el().size(27.0, 27.0)
+                .center()
+                .radius(8.0)
+                .fill(if active { p.accent } else { p.card })
+                .child(label(
+                    marker,
+                    9.5,
+                    800.0,
+                    if active && matches!(app.config.ui_accent.as_str(), "lime" | "amber") {
+                        color_hex("#18200F")
+                    } else if active {
+                        rune::Color::BLACK
+                    } else {
+                        p.muted
+                    },
+                )),
+        )
+        .child(label(
+            title,
+            13.0,
+            if active { 700.0 } else { 550.0 },
+            if active { p.text } else { p.muted },
+        ))
+}
+
+fn sidebar(app: &RadApp) -> El {
+    let p = palette(app);
+    let settings = app.view == View::Settings;
+    let status = if app.task.is_some() {
+        ("В ПРОЦЕССЕ", p.accent)
+    } else if app.catalog_error.is_some() {
+        ("НУЖНО ОБНОВИТЬ", p.yellow)
+    } else {
+        ("РАБОЧЕЕ СОСТОЯНИЕ", p.green)
+    };
+    let local_count = app.local_games.len().to_string();
+    let installed_count = app.installed.len().to_string();
+
+    col()
+        .key("radapp-sidebar")
+        .w(218.0)
+        .h_full()
+        .padding(16.0)
+        .gap(15.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(brand_logo(app))
+        .child(
+            col()
+                .gap(3.0)
+                .child(label("GAME LOCALIZATION SYSTEM", 8.5, 800.0, p.accent_text))
+                .child(label("Библиотека переводов", 11.5, 500.0, p.muted)),
+        )
+        .child(el().w_full().h(1.0).fill(p.border))
+        .child(label("РАБОЧИЙ СТОЛ", 9.0, 800.0, p.muted))
+        .child(nav_entry(
+            app,
+            "nav-catalog",
+            "01",
+            "Каталог игр",
+            !settings,
+            |state, _| state.view = View::Catalog,
+        ))
+        .child(nav_entry(
+            app,
+            "nav-settings",
+            "02",
+            "Настройки",
+            settings,
+            |state, _| state.view = View::Settings,
+        ))
+        .child(el().grow(1.0))
+        .child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .padding(13.0)
+                .radius(15.0)
+                .fill(p.card)
+                .border(1.0, p.border)
+                .child(label("МОЯ БИБЛИОТЕКА", 9.0, 800.0, p.muted))
+                .child(row().w_full().justify_between().children([
+                    col().gap(2.0).children([
+                        label(local_count, 23.0, 800.0, p.text),
+                        label("ПАКЕТЫ", 8.0, 800.0, p.muted),
+                    ]),
+                    col().gap(2.0).children([
+                        label(installed_count, 23.0, 800.0, p.accent_text),
+                        label("УСТАНОВЛЕНО", 8.0, 800.0, p.muted),
+                    ]),
+                ]))
+                .child(
+                    row()
+                        .center_y()
+                        .gap(7.0)
+                        .child(el().size(7.0, 7.0).radius(4.0).fill(status.1))
+                        .child(label(status.0, 8.0, 800.0, status.1)),
                 ),
         )
-        .child(bottom_bar(app))
+        .child(
+            col()
+                .gap(4.0)
+                .child(label("ЗАЩИЩЁННАЯ УСТАНОВКА", 8.0, 800.0, p.muted))
+                .child(label("HTTPS   ·   SHA-256   ·   ОТКАТ", 9.0, 700.0, p.text)),
+        )
 }
 
 fn brand_logo(app: &RadApp) -> El {
@@ -208,80 +372,168 @@ fn brand_logo(app: &RadApp) -> El {
     let p = palette(app);
     row()
         .gap(0.0)
-        .child(label("RAD", 21.0, 800.0, p.accent))
+        .child(label("RAD", 21.0, 800.0, p.accent_text))
         .child(label("APP", 21.0, 800.0, p.text))
 }
 
 fn top_bar(app: &RadApp) -> El {
     let p = palette(app);
     let settings = app.view == View::Settings;
+    let (eyebrow, title) = if settings {
+        (
+            "СИСТЕМА   /   ПЕРСОНАЛИЗАЦИЯ",
+            "Настрой рабочее пространство",
+        )
+    } else {
+        (
+            "RADAPP   /   GAME LOCALIZATION HUB",
+            "Твоя игровая библиотека",
+        )
+    };
     let search = text_input(&app.search_edit, TextStyle::new(14.0, 400.0))
         .key("search")
         .label("Поиск игр")
         .single_line()
-        .w(250.0)
-        .h(36.0)
-        .padding(8.0)
-        .radius(7.0)
-        .fill(p.card)
+        .w(216.0)
+        .h(38.0)
+        .padding(10.0)
+        .radius(11.0)
+        .fill(p.panel)
         .color(p.text)
         .border(1.0, p.border)
         .placeholder("Поиск игры…", p.muted)
         .on_edit(|s: &mut RadApp| &mut s.search_edit);
 
+    let mut actions = row().center_y().gap(8.0);
+    if !settings {
+        actions = actions.child(search);
+    }
+    actions = actions
+        .child(button(
+            app,
+            "refresh-catalog",
+            "Обновить",
+            false,
+            |s, _| s.refresh_catalog(),
+        ))
+        .child(button(
+            app,
+            "toggle-settings",
+            if settings {
+                "Назад в каталог"
+            } else {
+                "Настройки"
+            },
+            settings,
+            |s, _| {
+                s.view = if s.view == View::Settings {
+                    View::Catalog
+                } else {
+                    View::Settings
+                };
+            },
+        ));
+
     row()
         .key("radapp-header")
         .w_full()
-        .h(68.0)
-        .px(22.0)
+        .h(74.0)
+        .px(26.0)
         .center_y()
         .justify_between()
-        .fill(p.panel)
-        .border(0.0, p.border)
+        .fill(p.bg)
         .child(
-            row()
-                .key("brand")
-                .center_y()
-                .gap(8.0)
-                .child(brand_logo(app))
-                .child(label("БИБЛИОТЕКА ИГРОВЫХ ПЕРЕВОДОВ", 10.0, 700.0, p.muted)),
+            col()
+                .gap(3.0)
+                .child(label(eyebrow, 8.5, 800.0, p.accent_text))
+                .child(label(title, 16.0, 700.0, p.text)),
         )
-        .child(
-            row()
-                .key("header-actions")
-                .center_y()
-                .gap(8.0)
-                .child(search)
-                .child(button(
-                    app,
-                    "refresh-catalog",
-                    "Обновить каталог",
-                    false,
-                    |s, _| s.refresh_catalog(),
-                ))
-                .child(button(
-                    app,
-                    "toggle-settings",
-                    if settings {
-                        "Каталог"
-                    } else {
-                        "Настройки"
-                    },
-                    settings,
-                    |s, _| {
-                        s.view = if s.view == View::Settings {
-                            View::Catalog
-                        } else {
-                            View::Settings
-                        };
-                    },
-                )),
-        )
+        .child(actions)
 }
 
 fn catalog_hero(app: &RadApp) -> El {
     let p = palette(app);
-    let games = app
+    let art = if let Some(image) = &app.hero_image {
+        el().key("hero-key-art")
+            .w(278.0)
+            .h_full()
+            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+            .clip_rounded(19.0)
+    } else {
+        el().key("hero-key-art-fallback")
+            .w(278.0)
+            .h_full()
+            .center()
+            .gradient(p.accent.mix(p.panel, 0.2), p.panel)
+            .child(label("RU", 54.0, 900.0, p.accent_text))
+    };
+
+    row()
+        .key("catalog-hero")
+        .w_full()
+        .h(244.0)
+        .fill(p.card)
+        .radius(22.0)
+        .border(1.0, p.border)
+        .shadow(10.0, 32.0, rune::Color::BLACK.alpha(0.36))
+        .clip_rounded(22.0)
+        .motion(style_motion(app))
+        .transition(presence_transition(app))
+        .child(
+            col()
+                .key("catalog-hero-copy")
+                .grow(1.0)
+                .h_full()
+                .justify_between()
+                .padding(22.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(7.0)
+                        .child(el().size(7.0, 7.0).radius(4.0).fill(p.accent))
+                        .child(label("GAME LANGUAGE, UNLOCKED", 9.0, 800.0, p.accent_text)),
+                )
+                .child(label("Играй.\nНа своём языке.", 31.0, 850.0, p.text))
+                .child(label(
+                    "Игровая библиотека без языковых барьеров.",
+                    13.0,
+                    450.0,
+                    p.muted,
+                ))
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(button(
+                            app,
+                            "hero-refresh-catalog",
+                            "Синхронизировать",
+                            true,
+                            |state, _| state.refresh_catalog(),
+                        ))
+                        .child(button(
+                            app,
+                            "hero-open-games",
+                            "Каталог переводов",
+                            false,
+                            |_, tx| {
+                                let _ = tx.open_url("https://github.com/Buqet/RadApp");
+                            },
+                        )),
+                )
+                .child(label(
+                    "HTTPS   ·   SHA-256   ·   БЭКАП ПЕРЕД ЗАПИСЬЮ",
+                    8.0,
+                    800.0,
+                    p.muted,
+                )),
+        )
+        .child(art)
+}
+
+fn catalog_view(app: &RadApp) -> El {
+    let p = palette(app);
+    let remote_games = app
         .manifest
         .as_ref()
         .map_or(0, |manifest| manifest.games.len());
@@ -289,78 +541,15 @@ fn catalog_hero(app: &RadApp) -> El {
         .manifest
         .as_ref()
         .map_or(0, |manifest| manifest.total_localizations());
-    let tagline = format!(
-        "{} игр  ·  {} локализаций  ·  {} установлено",
-        games,
-        localizations,
-        app.installed.len()
-    );
-
-    card(app, [
-        row()
-            .key("catalog-hero-content")
-            .w_full()
-            .center_y()
-            .justify_between()
-            .gap(20.0)
-            .child(
-                col()
-                    .grow(1.0)
-                    .gap(9.0)
-                    .child(label("ТВОЯ ИГРОВАЯ БИБЛИОТЕКА", 10.5, 800.0, p.accent))
-                    .child(label("Играй на своём языке.", 28.0, 800.0, p.text))
-                    .child(label(
-                        "Русификаторы для любимых игр — проверка совместимости, безопасная установка и резервные копии в одном месте.",
-                        13.0,
-                        400.0,
-                        p.muted,
-                    ))
-                    .child(label(tagline, 11.5, 600.0, p.text))
-                    .child(button(
-                        app,
-                        "hero-customize-interface",
-                        "Настроить интерфейс",
-                        false,
-                        |state, _| state.view = View::Settings,
-                    )),
-            )
-            .child(
-                el()
-                    .key("hero-language-mark")
-                    .size(158.0, 132.0)
-                    .radius(20.0)
-                    .gradient(p.accent.mix(p.panel, 0.24), p.panel)
-                    .border(1.0, p.accent.mix(p.border, 0.45))
-                    .shadow(6.0, 22.0, p.accent.alpha(0.16))
-                    .continuous_corners()
-                    .center()
-                    .child(
-                        col()
-                            .center()
-                            .gap(0.0)
-                            .child(label("RU", 48.0, 900.0, p.text))
-                            .child(label("ЛОКАЛИЗАЦИЯ", 9.5, 800.0, p.text)),
-                    ),
-            ),
-    ])
-    .key("catalog-hero")
-}
-
-fn catalog_view(app: &RadApp) -> El {
-    let p = palette(app);
-    let mut sections = vec![catalog_hero(app)];
+    let mut local_sections = Vec::new();
     if app.local_games.is_empty() {
-        sections.push(card(app, [
-            label("Локальные пакеты Games", 17.0, 700.0, p.text),
-            label(
-                "Подготовьте каталог Games/<игра>/ с cover.jpg, info.soml и local.rad, затем пересоберите RadApp.",
-                12.5,
-                400.0,
-                p.muted,
-            ),
-        ]));
+        local_sections.push(label(
+            "Встроенные пакеты пока не добавлены",
+            12.0,
+            500.0,
+            p.muted,
+        ));
     } else {
-        sections.push(label("Встроенные локализации", 18.0, 700.0, p.text));
         let query = app.search_edit.text.trim().to_lowercase();
         let games = app
             .local_games
@@ -372,7 +561,7 @@ fn catalog_view(app: &RadApp) -> El {
             })
             .collect::<Vec<_>>();
         if games.is_empty() {
-            sections.push(card(
+            local_sections.push(card(
                 app,
                 [label(
                     "Встроенные игры не найдены по запросу.",
@@ -382,39 +571,155 @@ fn catalog_view(app: &RadApp) -> El {
                 )],
             ));
         } else {
-            sections.push(
+            local_sections.push(
                 col()
                     .key("embedded-games")
                     .w_full()
-                    .gap(8.0)
+                    .gap(9.0)
                     .children(games.into_iter().map(|game| local_game_card(app, game))),
             );
         }
     }
     if !app.local_game_warnings.is_empty() {
-        let warnings = app
-            .local_game_warnings
-            .iter()
-            .take(4)
-            .cloned()
-            .collect::<Vec<_>>();
-        sections.push(card(
+        local_sections.push(card(
             app,
             std::iter::once(label(
-                "Некоторые папки Games не подключены",
+                "Некоторые пакеты Games не прошли проверку",
                 14.0,
                 700.0,
                 p.yellow,
             ))
             .chain(
-                warnings
-                    .into_iter()
+                app.local_game_warnings
+                    .iter()
+                    .take(4)
+                    .cloned()
                     .map(|warning| label(warning, 12.0, 400.0, p.muted)),
             ),
         ));
     }
-    sections.push(remote_catalog_view(app));
-    col().w_full().gap(12.0).children(sections)
+
+    col()
+        .key("catalog-dashboard")
+        .w_full()
+        .gap(15.0)
+        .child(catalog_hero(app))
+        .child(row().key("catalog-metrics").w_full().gap(9.0).children([
+            metric_block(app, "01", &remote_games.to_string(), "ИГР В КАТАЛОГЕ"),
+            metric_block(
+                app,
+                "02",
+                &app.local_games.len().to_string(),
+                "ЛОКАЛЬНЫХ ПАКЕТОВ",
+            ),
+            metric_block(
+                app,
+                "03",
+                &app.installed.len().to_string(),
+                &format!("УСТАНОВЛЕНО  ·  {localizations} ПЕРЕВОДОВ"),
+            ),
+        ]))
+        .child(
+            row()
+                .key("catalog-columns")
+                .w_full()
+                .gap(14.0)
+                .child(
+                    col()
+                        .key("library-column")
+                        .grow(1.0)
+                        .gap(11.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .justify_between()
+                                .child(col().gap(2.0).children([
+                                    label("Игровая библиотека", 19.0, 800.0, p.text),
+                                    label("Переводы, готовые к установке", 11.0, 400.0, p.muted),
+                                ]))
+                                .child(label("ОБЗОР   /   01", 9.0, 800.0, p.accent_text)),
+                        )
+                        .children(local_sections)
+                        .child(remote_catalog_view(app)),
+                )
+                .child(catalog_rail(app)),
+        )
+}
+
+fn metric_block(app: &RadApp, index: &str, value: &str, title: &str) -> El {
+    let p = palette(app);
+    col()
+        .key(format!("metric-{index}"))
+        .grow(1.0)
+        .gap(4.0)
+        .padding(12.0)
+        .radius(14.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(label(index, 8.0, 800.0, p.accent_text))
+        .child(label(value, 22.0, 850.0, p.text))
+        .child(label(title, 8.0, 800.0, p.muted))
+}
+
+fn catalog_rail(app: &RadApp) -> El {
+    let p = palette(app);
+    col()
+        .key("catalog-side-notes")
+        .w(214.0)
+        .gap(12.0)
+        .child(
+            col()
+                .w_full()
+                .gap(11.0)
+                .padding(15.0)
+                .radius(16.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .child(label("INSTALL PIPELINE", 8.5, 800.0, p.accent_text))
+                .child(label(
+                    "Чистая установка.\nПолный контроль.",
+                    16.0,
+                    750.0,
+                    p.text,
+                ))
+                .child(label(
+                    "Никаких скриптов — только проверенные файлы и безопасный откат.",
+                    10.5,
+                    400.0,
+                    p.muted,
+                ))
+                .child(el().w_full().h(1.0).fill(p.border))
+                .child(label("01   HTTPS-ИСТОЧНИК", 8.0, 800.0, p.text))
+                .child(label("02   SHA-256", 8.0, 800.0, p.text))
+                .child(label("03   БЭКАП + ОТКАТ", 8.0, 800.0, p.text)),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(9.0)
+                .padding(15.0)
+                .radius(16.0)
+                .gradient(p.accent.mix(p.panel, 0.88), p.panel)
+                .border(1.0, p.accent.alpha(0.28))
+                .child(label("LOCAL DROP", 8.5, 800.0, p.accent_text))
+                .child(label("Есть свой перевод?", 15.0, 750.0, p.text))
+                .child(label(
+                    "Добавь игру в Games/ и встрои рецепт установки в сборку.",
+                    10.5,
+                    400.0,
+                    p.muted,
+                ))
+                .child(button(
+                    app,
+                    "open-games-guide",
+                    "Как добавить игру",
+                    false,
+                    |_, tx| {
+                        let _ = tx.open_url("https://github.com/Buqet/RadApp/tree/main/Games");
+                    },
+                )),
+        )
 }
 
 fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
@@ -697,7 +1002,7 @@ fn local_game_view(app: &RadApp, game_id: &str) -> El {
                             ),
                             13.0,
                             500.0,
-                            p.accent,
+                            p.accent_text,
                         ))
                         .child(label(
                             format!("Доступно локализаций: {}", game.localizations.len()),
@@ -829,7 +1134,7 @@ fn local_localization_card(
             format!("Перевод v{}", loc.version),
             15.0,
             700.0,
-            p.accent,
+            p.accent_text,
         ))
         .child(label(
             loc.title.as_deref().unwrap_or(""),
@@ -1156,7 +1461,12 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
     let mut rows = vec![row()
         .center_y()
         .gap(7.0)
-        .child(label(format!("v{}", loc.version), 15.0, 700.0, p.accent))
+        .child(label(
+            format!("v{}", loc.version),
+            15.0,
+            700.0,
+            p.accent_text,
+        ))
         .child(label(
             loc.title.as_deref().unwrap_or(""),
             14.0,
@@ -1334,6 +1644,7 @@ fn accent_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
     let p = palette(app);
     let selected = app.config.ui_accent == id;
     let fill = color_hex(match id {
+        "lime" => "#C4F36B",
         "violet" => "#A884F7",
         "cyan" => "#4CC9F0",
         "mint" => "#51D0A5",
@@ -1354,10 +1665,10 @@ fn accent_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
         .fill(if selected { p.panel } else { p.card })
         .border(
             if selected { 2.0 } else { 1.0 },
-            if selected { p.accent } else { p.border },
+            if selected { p.accent_text } else { p.border },
         )
         .hover_fill(p.panel)
-        .hover_border(p.accent)
+        .hover_border(p.accent_text)
         .motion(style_motion(app))
         .on_press_tx(move |state: &mut RadApp, _| {
             state.config.ui_accent = next.clone();
@@ -1366,7 +1677,7 @@ fn accent_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
         .child(el().size(14.0, 14.0).radius(7.0).fill(fill))
         .child(label(title, 12.0, 600.0, p.text))
         .child(if selected {
-            label("✓", 12.0, 800.0, p.accent)
+            label("✓", 12.0, 800.0, p.accent_text)
         } else {
             el()
         })
@@ -1398,7 +1709,7 @@ fn appearance_card(app: &RadApp) -> El {
                     },
                     11.0,
                     600.0,
-                    p.accent,
+                    p.accent_text,
                 )),
             label("ТЕМА", 10.0, 800.0, p.muted),
             row().w_full().gap(8.0).children([
@@ -1408,6 +1719,7 @@ fn appearance_card(app: &RadApp) -> El {
             ]),
             label("АКЦЕНТНЫЙ ЦВЕТ", 10.0, 800.0, p.muted),
             row().w_full().gap(8.0).children([
+                accent_choice(app, "lime", "Лайм"),
                 accent_choice(app, "ember", "Коралл"),
                 accent_choice(app, "violet", "Ирис"),
                 accent_choice(app, "cyan", "Лазурь"),
@@ -1671,7 +1983,7 @@ fn bottom_bar(app: &RadApp) -> El {
                 .child(label(&toast.text, 12.0, 400.0, p.muted)),
         );
     } else {
-        children.push(label("Готово", 12.0, 500.0, p.muted));
+        children.push(label("●  СИСТЕМА ГОТОВА", 9.0, 800.0, p.green));
     }
 
     let summary = if let Some(manifest) = &app.manifest {
@@ -1696,19 +2008,20 @@ fn bottom_bar(app: &RadApp) -> El {
             format!("Установлено: {}", app.installed.len()),
             11.5,
             600.0,
-            p.accent,
+            p.accent_text,
         ));
     }
 
     row()
         .key("radapp-footer")
         .w_full()
-        .h(42.0)
-        .px(16.0)
+        .h(46.0)
+        .px(22.0)
         .center_y()
         .justify_between()
         .gap(12.0)
         .fill(p.panel)
+        .border(1.0, p.border)
         .child(col().grow(1.0).children(children))
         .child(row().center_y().gap(12.0).children(summary_children))
 }
