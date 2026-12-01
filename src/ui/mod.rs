@@ -468,13 +468,15 @@ fn catalog_hero(app: &RadApp) -> El {
     let p = palette(app);
     let art = if let Some(image) = &app.hero_image {
         el().key("hero-key-art")
-            .w(278.0)
+            .absolute(0.0, 0.0)
+            .w_full()
             .h_full()
             .pixels_fit(image.pixels(), SurfaceFit::Fill)
-            .clip_rounded(19.0)
+            .clip_rounded(22.0)
     } else {
         el().key("hero-key-art-fallback")
-            .w(278.0)
+            .absolute(0.0, 0.0)
+            .w_full()
             .h_full()
             .center()
             .gradient(p.accent.mix(p.panel, 0.2), p.panel)
@@ -485,12 +487,7 @@ fn catalog_hero(app: &RadApp) -> El {
         .key("catalog-hero")
         .w_full()
         .h(244.0)
-        .gradient(p.card.mix(p.accent, 0.035), p.card)
-        .radial_gradient(
-            [0.84, 0.16],
-            390.0,
-            [(0.0, p.accent.alpha(0.10)), (1.0, p.accent.alpha(0.0))],
-        )
+        .fill(p.card)
         .radius(22.0)
         .border(1.0, p.border.alpha(0.45))
         .shadow(7.0, 22.0, rune::Color::BLACK.alpha(0.24))
@@ -498,6 +495,22 @@ fn catalog_hero(app: &RadApp) -> El {
         .hover_fill(p.card.mix(p.accent, 0.055))
         .motion(style_motion(app))
         .transition(presence_transition(app))
+        .child(art)
+        .child(
+            el().key("hero-photo-scrim")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radial_gradient(
+                    [0.20, 0.52],
+                    475.0,
+                    [
+                        (0.0, p.bg.alpha(0.88)),
+                        (0.60, p.bg.alpha(0.72)),
+                        (1.0, p.bg.alpha(0.03)),
+                    ],
+                ),
+        )
         .child(
             col()
                 .key("catalog-hero-copy")
@@ -547,7 +560,6 @@ fn catalog_hero(app: &RadApp) -> El {
                     p.muted,
                 )),
         )
-        .child(art)
 }
 
 fn catalog_view(app: &RadApp) -> El {
