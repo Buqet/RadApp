@@ -87,10 +87,30 @@ pub struct Config {
     /// Папки игр, указанные вручную: game_id → путь.
     #[serde(default)]
     pub manual_dirs: BTreeMap<String, String>,
+    /// Оформление интерфейса: dark, midnight или light.
+    #[serde(default = "default_ui_theme")]
+    pub ui_theme: String,
+    /// Акцентный цвет интерфейса: ember, violet, cyan, mint или amber.
+    #[serde(default = "default_ui_accent")]
+    pub ui_accent: String,
+    /// Компактная плотность карточек и отступов.
+    #[serde(default)]
+    pub compact_ui: bool,
+    /// Отключить анимации приложения (системный Reduce Motion Rune действует отдельно).
+    #[serde(default)]
+    pub reduce_motion: bool,
 }
 
 fn default_catalog_url() -> String {
     DEFAULT_CATALOG_URL.to_string()
+}
+
+fn default_ui_theme() -> String {
+    "dark".to_owned()
+}
+
+fn default_ui_accent() -> String {
+    "ember".to_owned()
 }
 
 impl Default for Config {
@@ -99,6 +119,10 @@ impl Default for Config {
             catalog_url: DEFAULT_CATALOG_URL.to_string(),
             steam_root: None,
             manual_dirs: BTreeMap::new(),
+            ui_theme: default_ui_theme(),
+            ui_accent: default_ui_accent(),
+            compact_ui: false,
+            reduce_motion: false,
         }
     }
 }
@@ -137,8 +161,16 @@ mod tests {
         let mut cfg = Config::default();
         assert_eq!(cfg.catalog_url, DEFAULT_CATALOG_URL);
         assert!(cfg.steam_root.is_none());
+        assert_eq!(cfg.ui_theme, "dark");
+        assert_eq!(cfg.ui_accent, "ember");
+        assert!(!cfg.compact_ui);
+        assert!(!cfg.reduce_motion);
         cfg.manual_dirs
             .insert("hollow-knight".into(), r"D:\Games\HK".into());
+        cfg.ui_theme = "midnight".into();
+        cfg.ui_accent = "cyan".into();
+        cfg.compact_ui = true;
+        cfg.reduce_motion = true;
         cfg.save(&path).expect("save");
         let loaded = Config::load(&path);
         assert_eq!(
@@ -146,6 +178,10 @@ mod tests {
             r"D:\Games\HK"
         );
         assert_eq!(loaded.catalog_url, DEFAULT_CATALOG_URL);
+        assert_eq!(loaded.ui_theme, "midnight");
+        assert_eq!(loaded.ui_accent, "cyan");
+        assert!(loaded.compact_ui);
+        assert!(loaded.reduce_motion);
     }
 
     #[test]
@@ -156,6 +192,10 @@ mod tests {
         let cfg = Config::load(&path);
         assert_eq!(cfg.catalog_url, DEFAULT_CATALOG_URL);
         assert_eq!(cfg.manual_dirs.get("g").unwrap(), "/games/g");
+        assert_eq!(cfg.ui_theme, "dark");
+        assert_eq!(cfg.ui_accent, "ember");
+        assert!(!cfg.compact_ui);
+        assert!(!cfg.reduce_motion);
     }
 
     #[test]

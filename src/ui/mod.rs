@@ -5,7 +5,8 @@ use crate::local_games::{LocalGame, LocalLocalization};
 use crate::manifest::{ArchiveFormat, CatalogGame, Localization};
 use crate::worker::Job;
 use rune::{
-    col, el, row, text, text_input, Cx, El, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx,
+    col, el, row, text, text_input, Cx, El, ScrollSpec, Spring, SurfaceFit, TextEdit, TextStyle,
+    Transition, Tx,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -24,19 +25,65 @@ struct Palette {
     red: rune::Color,
 }
 
-fn palette() -> Palette {
+fn palette(app: &RadApp) -> Palette {
     let color = |value| rune::color::hex(value).expect("valid RadApp palette color");
+    let (bg, panel, card, border, text, muted) = match app.config.ui_theme.as_str() {
+        "midnight" => (
+            "#0C111B", "#121A28", "#172235", "#29374B", "#EEF3FB", "#A2AEC0",
+        ),
+        "light" => (
+            "#F4F5F8", "#FFFFFF", "#FFFFFF", "#DDE1E9", "#202530", "#6F7785",
+        ),
+        _ => (
+            "#121116", "#1A191F", "#211F27", "#393640", "#F0EDF4", "#AAA5B1",
+        ),
+    };
+    let accent = match app.config.ui_accent.as_str() {
+        "violet" => "#A884F7",
+        "cyan" => "#4CC9F0",
+        "mint" => "#51D0A5",
+        "amber" => "#F1B94E",
+        _ => "#F05A46",
+    };
     Palette {
-        bg: color("#151419"),
-        panel: color("#1b1a20"),
-        card: color("#1f1d24"),
-        border: color("#393640"),
-        text: color("#e4e2e9"),
-        muted: color("#a29ea8"),
-        accent: color("#ee543e"),
-        green: color("#7ec879"),
-        yellow: color("#f2b842"),
-        red: color("#ff6456"),
+        bg: color(bg),
+        panel: color(panel),
+        card: color(card),
+        border: color(border),
+        text: color(text),
+        muted: color(muted),
+        accent: color(accent),
+        green: color(if app.config.ui_theme == "light" {
+            "#258650"
+        } else {
+            "#7ED9A0"
+        }),
+        yellow: color(if app.config.ui_theme == "light" {
+            "#9C6A05"
+        } else {
+            "#F2C365"
+        }),
+        red: color(if app.config.ui_theme == "light" {
+            "#C63838"
+        } else {
+            "#FF7778"
+        }),
+    }
+}
+
+fn presence_transition(app: &RadApp) -> Transition {
+    if app.config.reduce_motion {
+        Transition::none()
+    } else {
+        Transition::offset(0.0, 10.0).combined(Transition::opacity())
+    }
+}
+
+fn style_motion(app: &RadApp) -> Spring {
+    if app.config.reduce_motion {
+        Spring::NONE
+    } else {
+        Spring::new(0.22, 0.0)
     }
 }
 
@@ -47,42 +94,76 @@ fn label(value: impl Into<String>, size: f32, weight: f32, color: rune::Color) -
         .wrap()
 }
 
-fn card(children: impl IntoIterator<Item = El>) -> El {
-    let p = palette();
+fn card(app: &RadApp, children: impl IntoIterator<Item = El>) -> El {
+    let p = palette(app);
+    let compact = app.config.compact_ui;
     col()
         .w_full()
-        .gap(7.0)
-        .padding(14.0)
+        .gap(if compact { 5.0 } else { 9.0 })
+        .padding(if compact { 12.0 } else { 18.0 })
         .fill(p.card)
-        .radius(10.0)
+        .radius(if compact { 11.0 } else { 15.0 })
         .border(1.0, p.border)
+        .shadow(
+            5.0,
+            18.0,
+            rune::Color::BLACK.alpha(if app.config.ui_theme == "light" {
+                0.07
+            } else {
+                0.20
+            }),
+        )
+        .continuous_corners()
+        .motion(style_motion(app))
+        .transition(presence_transition(app))
         .children(children)
 }
 
-fn button<F>(key: &str, title: &str, primary: bool, action: F) -> El
+fn button<F>(app: &RadApp, key: &str, title: &str, primary: bool, action: F) -> El
 where
     F: Fn(&mut RadApp, &mut Tx) + 'static,
 {
-    let p = palette();
+    let p = palette(app);
     let fill = if primary { p.accent } else { p.panel };
-    let ink = if primary { rune::Color::WHITE } else { p.text };
+    let ink = if primary && app.config.ui_accent == "amber" {
+        color_hex("#23202A")
+    } else if primary && matches!(app.config.ui_accent.as_str(), "cyan" | "mint") {
+        color_hex("#10212A")
+    } else if primary {
+        rune::Color::WHITE
+    } else {
+        p.text
+    };
     el().key(key.to_owned())
         .role("button")
         .label(title.to_owned())
         .focusable(true)
-        .h(34.0)
-        .px(12.0)
+        .h(if app.config.compact_ui { 34.0 } else { 39.0 })
+        .px(if app.config.compact_ui { 12.0 } else { 15.0 })
         .center()
-        .radius(7.0)
+        .radius(10.0)
         .fill(fill)
-        .hover(fill.mix(rune::Color::WHITE, 0.08))
-        .press(fill.mix(rune::Color::BLACK, 0.12))
+        .border(1.0, if primary { p.accent } else { p.border })
+        .hover_fill(fill.mix(rune::Color::WHITE, 0.08))
+        .press_fill(fill.mix(rune::Color::BLACK, 0.12))
+        .hover_border(p.accent.mix(rune::Color::WHITE, 0.14))
+        .motion(style_motion(app))
         .on_press_tx(action)
         .child(label(title.to_owned(), 13.5, 600.0, ink).a11y_hidden())
 }
 
+fn color_hex(value: &str) -> rune::Color {
+    rune::color::hex(value).expect("valid RadApp color")
+}
+
 pub fn view(app: &RadApp, _cx: &mut Cx<RadApp>) -> El {
-    let p = palette();
+    let p = palette(app);
+    let page_key = match &app.view {
+        View::Catalog => "catalog".to_owned(),
+        View::Game(id) => format!("game-{id}"),
+        View::LocalGame(id) => format!("local-game-{id}"),
+        View::Settings => "settings".to_owned(),
+    };
     col()
         .key("radapp-root")
         .w_full()
@@ -95,27 +176,36 @@ pub fn view(app: &RadApp, _cx: &mut Cx<RadApp>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .padding(18.0)
-                .gap(10.0)
+                .padding(if app.config.compact_ui { 13.0 } else { 22.0 })
+                .gap(if app.config.compact_ui { 8.0 } else { 13.0 })
                 .fill(p.bg)
-                .child(match app.view.clone() {
-                    View::Catalog => catalog_view(app),
-                    View::Game(id) => game_view(app, &id),
-                    View::LocalGame(id) => local_game_view(app, &id),
-                    View::Settings => settings_view(app),
-                }),
+                .child(
+                    col()
+                        .key(format!("page-{page_key}"))
+                        .w_full()
+                        .transition(presence_transition(app))
+                        .child(match app.view.clone() {
+                            View::Catalog => catalog_view(app),
+                            View::Game(id) => game_view(app, &id),
+                            View::LocalGame(id) => local_game_view(app, &id),
+                            View::Settings => settings_view(app),
+                        }),
+                ),
         )
         .child(bottom_bar(app))
 }
 
 fn brand_logo(app: &RadApp) -> El {
     if let Some(image) = &app.logo_image {
-        return el()
-            .key("radapp-logo-image")
-            .size(128.0, 44.0)
-            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+        let logo = el().key("radapp-logo-image").size(128.0, 44.0).radius(7.0);
+        let logo = if app.config.ui_theme == "light" {
+            logo.fill(color_hex("#17151B"))
+        } else {
+            logo
+        };
+        return logo.pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
-    let p = palette();
+    let p = palette(app);
     row()
         .gap(0.0)
         .child(label("RAD", 21.0, 800.0, p.accent))
@@ -123,7 +213,7 @@ fn brand_logo(app: &RadApp) -> El {
 }
 
 fn top_bar(app: &RadApp) -> El {
-    let p = palette();
+    let p = palette(app);
     let settings = app.view == View::Settings;
     let search = text_input(&app.search_edit, TextStyle::new(14.0, 400.0))
         .key("search")
@@ -134,6 +224,7 @@ fn top_bar(app: &RadApp) -> El {
         .padding(8.0)
         .radius(7.0)
         .fill(p.card)
+        .color(p.text)
         .border(1.0, p.border)
         .placeholder("Поиск игры…", p.muted)
         .on_edit(|s: &mut RadApp| &mut s.search_edit);
@@ -141,18 +232,19 @@ fn top_bar(app: &RadApp) -> El {
     row()
         .key("radapp-header")
         .w_full()
-        .h(58.0)
-        .px(18.0)
+        .h(68.0)
+        .px(22.0)
         .center_y()
         .justify_between()
         .fill(p.panel)
+        .border(0.0, p.border)
         .child(
             row()
                 .key("brand")
                 .center_y()
                 .gap(8.0)
                 .child(brand_logo(app))
-                .child(label("загрузчик русификаторов", 12.5, 400.0, p.muted)),
+                .child(label("БИБЛИОТЕКА ИГРОВЫХ ПЕРЕВОДОВ", 10.0, 700.0, p.muted)),
         )
         .child(
             row()
@@ -161,12 +253,14 @@ fn top_bar(app: &RadApp) -> El {
                 .gap(8.0)
                 .child(search)
                 .child(button(
+                    app,
                     "refresh-catalog",
                     "Обновить каталог",
                     false,
                     |s, _| s.refresh_catalog(),
                 ))
                 .child(button(
+                    app,
                     "toggle-settings",
                     if settings {
                         "Каталог"
@@ -185,11 +279,78 @@ fn top_bar(app: &RadApp) -> El {
         )
 }
 
+fn catalog_hero(app: &RadApp) -> El {
+    let p = palette(app);
+    let games = app
+        .manifest
+        .as_ref()
+        .map_or(0, |manifest| manifest.games.len());
+    let localizations = app
+        .manifest
+        .as_ref()
+        .map_or(0, |manifest| manifest.total_localizations());
+    let tagline = format!(
+        "{} игр  ·  {} локализаций  ·  {} установлено",
+        games,
+        localizations,
+        app.installed.len()
+    );
+
+    card(app, [
+        row()
+            .key("catalog-hero-content")
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(20.0)
+            .child(
+                col()
+                    .grow(1.0)
+                    .gap(9.0)
+                    .child(label("ТВОЯ ИГРОВАЯ БИБЛИОТЕКА", 10.5, 800.0, p.accent))
+                    .child(label("Играй на своём языке.", 28.0, 800.0, p.text))
+                    .child(label(
+                        "Русификаторы для любимых игр — проверка совместимости, безопасная установка и резервные копии в одном месте.",
+                        13.0,
+                        400.0,
+                        p.muted,
+                    ))
+                    .child(label(tagline, 11.5, 600.0, p.text))
+                    .child(button(
+                        app,
+                        "hero-customize-interface",
+                        "Настроить интерфейс",
+                        false,
+                        |state, _| state.view = View::Settings,
+                    )),
+            )
+            .child(
+                el()
+                    .key("hero-language-mark")
+                    .size(158.0, 132.0)
+                    .radius(20.0)
+                    .gradient(p.accent.mix(p.panel, 0.24), p.panel)
+                    .border(1.0, p.accent.mix(p.border, 0.45))
+                    .shadow(6.0, 22.0, p.accent.alpha(0.16))
+                    .continuous_corners()
+                    .center()
+                    .child(
+                        col()
+                            .center()
+                            .gap(0.0)
+                            .child(label("RU", 48.0, 900.0, p.text))
+                            .child(label("ЛОКАЛИЗАЦИЯ", 9.5, 800.0, p.text)),
+                    ),
+            ),
+    ])
+    .key("catalog-hero")
+}
+
 fn catalog_view(app: &RadApp) -> El {
-    let p = palette();
-    let mut sections = Vec::new();
+    let p = palette(app);
+    let mut sections = vec![catalog_hero(app)];
     if app.local_games.is_empty() {
-        sections.push(card([
+        sections.push(card(app, [
             label("Локальные пакеты Games", 17.0, 700.0, p.text),
             label(
                 "Подготовьте каталог Games/<игра>/ с cover.jpg, info.soml и local.rad, затем пересоберите RadApp.",
@@ -211,12 +372,15 @@ fn catalog_view(app: &RadApp) -> El {
             })
             .collect::<Vec<_>>();
         if games.is_empty() {
-            sections.push(card([label(
-                "Встроенные игры не найдены по запросу.",
-                13.0,
-                400.0,
-                p.muted,
-            )]));
+            sections.push(card(
+                app,
+                [label(
+                    "Встроенные игры не найдены по запросу.",
+                    13.0,
+                    400.0,
+                    p.muted,
+                )],
+            ));
         } else {
             sections.push(
                 col()
@@ -235,6 +399,7 @@ fn catalog_view(app: &RadApp) -> El {
             .cloned()
             .collect::<Vec<_>>();
         sections.push(card(
+            app,
             std::iter::once(label(
                 "Некоторые папки Games не подключены",
                 14.0,
@@ -253,7 +418,7 @@ fn catalog_view(app: &RadApp) -> El {
 }
 
 fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
-    let p = palette();
+    let p = palette(app);
     let id = game.id.clone();
     let game_versions = game
         .localizations
@@ -292,32 +457,36 @@ fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
             p.green,
         ));
     }
-    card([row()
-        .key(format!("embedded-game-row-{}", game.id))
-        .w_full()
-        .center_y()
-        .gap(12.0)
-        .child(cover_thumb(app, &game.id, 76.0, 104.0))
-        .child(col().grow(1.0).gap(4.0).children(details))
-        .child(button(
-            &format!("open-local-game-{}", game.id),
-            "Открыть →",
-            true,
-            move |state, _| {
-                let selected = state
-                    .local_games
-                    .iter()
-                    .find(|candidate| candidate.id == id)
-                    .cloned();
-                if let Some(game) = selected {
-                    state.open_local_game(&game);
-                }
-            },
-        ))])
+    card(
+        app,
+        [row()
+            .key(format!("embedded-game-row-{}", game.id))
+            .w_full()
+            .center_y()
+            .gap(12.0)
+            .child(cover_thumb(app, &game.id, 76.0, 104.0))
+            .child(col().grow(1.0).gap(4.0).children(details))
+            .child(button(
+                app,
+                &format!("open-local-game-{}", game.id),
+                "Открыть →",
+                true,
+                move |state, _| {
+                    let selected = state
+                        .local_games
+                        .iter()
+                        .find(|candidate| candidate.id == id)
+                        .cloned();
+                    if let Some(game) = selected {
+                        state.open_local_game(&game);
+                    }
+                },
+            ))],
+    )
 }
 
 fn cover_thumb(app: &RadApp, game_id: &str, width: f32, height: f32) -> El {
-    let p = palette();
+    let p = palette(app);
     let frame = el()
         .key(format!("cover-{game_id}"))
         .size(width, height)
@@ -331,34 +500,40 @@ fn cover_thumb(app: &RadApp, game_id: &str, width: f32, height: f32) -> El {
 }
 
 fn remote_catalog_view(app: &RadApp) -> El {
-    let p = palette();
+    let p = palette(app);
     if app.manifest.is_none() {
         if let Some(error) = &app.catalog_error {
             let error = error.clone();
-            return card([
-                label("Не удалось загрузить каталог", 18.0, 700.0, p.red),
-                label(error, 13.0, 400.0, p.muted),
-                button("retry-catalog", "Повторить", true, |s, _| {
-                    s.refresh_catalog()
-                }),
-            ]);
+            return card(
+                app,
+                [
+                    label("Не удалось загрузить каталог", 18.0, 700.0, p.red),
+                    label(error, 13.0, 400.0, p.muted),
+                    button(app, "retry-catalog", "Повторить", true, |s, _| {
+                        s.refresh_catalog()
+                    }),
+                ],
+            );
         }
-        return card([
-            label("Загрузка каталога…", 17.0, 600.0, p.text),
-            label(
-                "Подключаемся к каталогу русификаторов.",
-                13.0,
-                400.0,
-                p.muted,
-            ),
-        ]);
+        return card(
+            app,
+            [
+                label("Загрузка каталога…", 17.0, 600.0, p.text),
+                label(
+                    "Подключаемся к каталогу русификаторов.",
+                    13.0,
+                    400.0,
+                    p.muted,
+                ),
+            ],
+        );
     }
 
     let Some(manifest) = &app.manifest else {
         return col();
     };
     if manifest.games.is_empty() {
-        return card([
+        return card(app, [
             label("Каталог пока пуст", 18.0, 700.0, p.text),
             label(
                 "Добавьте игры и русификаторы в localizations/manifest.json, затем обновите каталог.",
@@ -366,7 +541,7 @@ fn remote_catalog_view(app: &RadApp) -> El {
                 400.0,
                 p.muted,
             ),
-            button("open-repository", "Открыть репозиторий", false, |_, tx| {
+            button(app, "open-repository", "Открыть репозиторий", false, |_, tx| {
                 let _ = tx.open_url("https://github.com/Buqet/RadApp");
             }),
         ]);
@@ -374,7 +549,10 @@ fn remote_catalog_view(app: &RadApp) -> El {
 
     let games = manifest.search(app.search_edit.text.trim());
     if games.is_empty() {
-        return card([label("По запросу ничего не найдено", 14.0, 500.0, p.muted)]);
+        return card(
+            app,
+            [label("По запросу ничего не найдено", 14.0, 500.0, p.muted)],
+        );
     }
 
     col()
@@ -423,45 +601,53 @@ fn remote_catalog_view(app: &RadApp) -> El {
                     p.green,
                 ));
             }
-            card([row()
-                .key(format!("game-row-{}", game.id))
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(12.0)
-                .children(details)
-                .child(button(
-                    &format!("open-game-{}", game.id),
-                    "Открыть →",
-                    true,
-                    move |s, _| {
-                        if let Some(game) =
-                            s.manifest.as_ref().and_then(|m| m.game(&game_id)).cloned()
-                        {
-                            s.open_game(&game);
-                        }
-                    },
-                ))])
+            card(
+                app,
+                [row()
+                    .key(format!("game-row-{}", game.id))
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(12.0)
+                    .children(details)
+                    .child(button(
+                        app,
+                        &format!("open-game-{}", game.id),
+                        "Открыть →",
+                        true,
+                        move |s, _| {
+                            if let Some(game) =
+                                s.manifest.as_ref().and_then(|m| m.game(&game_id)).cloned()
+                            {
+                                s.open_game(&game);
+                            }
+                        },
+                    ))],
+            )
         }))
 }
 
 fn local_game_view(app: &RadApp, game_id: &str) -> El {
-    let p = palette();
+    let p = palette(app);
     let Some(game) = app
         .local_games
         .iter()
         .find(|candidate| candidate.id == game_id)
         .cloned()
     else {
-        return card([
-            label("Встроенный пакет не найден.", 14.0, 500.0, p.muted),
-            button(
-                "back-to-catalog",
-                "← Каталог",
-                false,
-                |state, _| state.view = View::Catalog,
-            ),
-        ]);
+        return card(
+            app,
+            [
+                label("Встроенный пакет не найден.", 14.0, 500.0, p.muted),
+                button(
+                    app,
+                    "back-to-catalog",
+                    "← Каталог",
+                    false,
+                    |state, _| state.view = View::Catalog,
+                ),
+            ],
+        );
     };
 
     let current_dir = app
@@ -486,37 +672,41 @@ fn local_game_view(app: &RadApp, game_id: &str) -> El {
         .collect::<Vec<_>>();
     let mut sections = vec![
         button(
+            app,
             "back-to-catalog",
             "← Каталог",
             false,
             |state, _| state.view = View::Catalog,
         ),
-        card([row()
-            .w_full()
-            .center_y()
-            .gap(14.0)
-            .child(cover_thumb(app, &game.id, 150.0, 206.0))
-            .child(
-                col()
-                    .grow(1.0)
-                    .gap(6.0)
-                    .child(label(&game.title, 23.0, 750.0, p.text))
-                    .child(label(
-                        format!(
-                            "Перевод рассчитан на игру версии {}",
-                            game_versions.join(", ")
-                        ),
-                        13.0,
-                        500.0,
-                        p.accent,
-                    ))
-                    .child(label(
-                        format!("Доступно локализаций: {}", game.localizations.len()),
-                        12.5,
-                        400.0,
-                        p.muted,
-                    )),
-            )]),
+        card(
+            app,
+            [row()
+                .w_full()
+                .center_y()
+                .gap(14.0)
+                .child(cover_thumb(app, &game.id, 150.0, 206.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(6.0)
+                        .child(label(&game.title, 23.0, 750.0, p.text))
+                        .child(label(
+                            format!(
+                                "Перевод рассчитан на игру версии {}",
+                                game_versions.join(", ")
+                            ),
+                            13.0,
+                            500.0,
+                            p.accent,
+                        ))
+                        .child(label(
+                            format!("Доступно локализаций: {}", game.localizations.len()),
+                            12.5,
+                            400.0,
+                            p.muted,
+                        )),
+                )],
+        ),
     ];
     sections.push(local_folder_card(app, &game, current_dir.as_deref()));
     sections.push(label("Локализации", 18.0, 700.0, p.text));
@@ -529,7 +719,7 @@ fn local_game_view(app: &RadApp, game_id: &str) -> El {
 }
 
 fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) -> El {
-    let p = palette();
+    let p = palette(app);
     let game_id = game.id.clone();
     let path_input = text_input(&app.path_edit, TextStyle::new(13.0, 400.0))
         .key("game-folder-path")
@@ -540,6 +730,7 @@ fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) 
         .padding(8.0)
         .radius(7.0)
         .fill(p.bg)
+        .color(p.text)
         .border(1.0, p.border)
         .placeholder("Например: D:\\Games\\Slime Rancher", p.muted)
         .on_edit(|state: &mut RadApp| &mut state.path_edit);
@@ -547,6 +738,7 @@ fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) 
     if game.steam_appid.is_some() {
         let game_for_steam = game.clone();
         actions.push(button(
+            app,
             "find-steam-game",
             "Найти через Steam",
             false,
@@ -569,6 +761,7 @@ fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) 
     {
         let browse_id = game_id.clone();
         actions.push(button(
+            app,
             "browse-game-folder",
             "Выбрать папку…",
             false,
@@ -584,28 +777,32 @@ fn local_folder_card(app: &RadApp, game: &LocalGame, current_dir: Option<&str>) 
         ));
     }
     actions.push(button(
+        app,
         "save-game-folder",
         "Сохранить путь",
         true,
         move |state, _| state.save_game_path(&game_id),
     ));
-    card([
-        label("Папка игры", 15.0, 700.0, p.text),
-        label(
-            current_dir
-                .map(|path| format!("Указана: {path}"))
-                .unwrap_or_else(|| "Не найдена — выберите папку игры перед установкой.".into()),
-            12.5,
-            400.0,
-            if current_dir.is_some() {
-                p.green
-            } else {
-                p.muted
-            },
-        ),
-        path_input,
-        row().w_full().gap(8.0).children(actions),
-    ])
+    card(
+        app,
+        [
+            label("Папка игры", 15.0, 700.0, p.text),
+            label(
+                current_dir
+                    .map(|path| format!("Указана: {path}"))
+                    .unwrap_or_else(|| "Не найдена — выберите папку игры перед установкой.".into()),
+                12.5,
+                400.0,
+                if current_dir.is_some() {
+                    p.green
+                } else {
+                    p.muted
+                },
+            ),
+            path_input,
+            row().w_full().gap(8.0).children(actions),
+        ],
+    )
 }
 
 fn local_localization_card(
@@ -614,7 +811,7 @@ fn local_localization_card(
     loc: &LocalLocalization,
     have_dir: bool,
 ) -> El {
-    let p = palette();
+    let p = palette(app);
     let installed = app
         .installed_for(&game.id)
         .map(|record| (record.loc_id.clone(), record.version.clone()));
@@ -686,6 +883,7 @@ fn local_localization_card(
         if confirmed {
             let game_id = game.id.clone();
             actions.push(button(
+                app,
                 &format!("confirm-uninstall-{key}"),
                 "Точно удалить?",
                 false,
@@ -701,6 +899,7 @@ fn local_localization_card(
                 },
             ));
             actions.push(button(
+                app,
                 &format!("cancel-uninstall-{key}"),
                 "Отмена",
                 false,
@@ -710,6 +909,7 @@ fn local_localization_card(
             let game_id = game.id.clone();
             let loc_id = loc.id.clone();
             actions.push(button(
+                app,
                 &format!("uninstall-{key}"),
                 "Удалить",
                 false,
@@ -723,7 +923,7 @@ fn local_localization_card(
     }
     let game_copy = game.clone();
     let localization = loc.clone();
-    actions.push(button(
+    actions.push(button(app,
         &format!("install-local-rad-{key}"),
         if installed_this {
             "Переустановить после удаления"
@@ -768,18 +968,25 @@ fn local_localization_card(
         },
     ));
     rows.push(row().w_full().gap(8.0).children(actions));
-    card(rows).key(format!("localization-{key}"))
+    card(app, rows).key(format!("localization-{key}"))
 }
 
 fn game_view(app: &RadApp, game_id: &str) -> El {
-    let p = palette();
+    let p = palette(app);
     let Some(game) = app.manifest.as_ref().and_then(|m| m.game(game_id)).cloned() else {
-        return card([
-            label("Игра больше не найдена в каталоге.", 14.0, 500.0, p.muted),
-            button("back-to-catalog", "← Каталог", false, |s, _| {
-                s.view = View::Catalog
-            }),
-        ]);
+        return card(
+            app,
+            [
+                label("Игра больше не найдена в каталоге.", 14.0, 500.0, p.muted),
+                button(
+                    app,
+                    "back-to-catalog",
+                    "← Каталог",
+                    false,
+                    |s, _| s.view = View::Catalog,
+                ),
+            ],
+        );
     };
 
     let current_dir = app
@@ -796,9 +1003,13 @@ fn game_view(app: &RadApp, game_id: &str) -> El {
         });
     let have_dir = current_dir.is_some();
     let mut sections = vec![
-        button("back-to-catalog", "← Каталог", false, |s, _| {
-            s.view = View::Catalog
-        }),
+        button(
+            app,
+            "back-to-catalog",
+            "← Каталог",
+            false,
+            |s, _| s.view = View::Catalog,
+        ),
         label(&game.title, 24.0, 750.0, p.text),
     ];
     if let Some(details) = game.publisher.as_deref() {
@@ -813,12 +1024,15 @@ fn game_view(app: &RadApp, game_id: &str) -> El {
     sections.push(folder_card(app, &game, current_dir.as_deref()));
     sections.push(label("Русификаторы", 18.0, 700.0, p.text));
     if game.localizations.is_empty() {
-        sections.push(card([label(
-            "Для этой игры пока нет русификаторов.",
-            13.0,
-            400.0,
-            p.muted,
-        )]));
+        sections.push(card(
+            app,
+            [label(
+                "Для этой игры пока нет русификаторов.",
+                13.0,
+                400.0,
+                p.muted,
+            )],
+        ));
     } else {
         sections.extend(
             game.localizations
@@ -830,7 +1044,7 @@ fn game_view(app: &RadApp, game_id: &str) -> El {
 }
 
 fn folder_card(app: &RadApp, game: &CatalogGame, current_dir: Option<&str>) -> El {
-    let p = palette();
+    let p = palette(app);
     let game_id = game.id.clone();
     let path_input = text_input(&app.path_edit, TextStyle::new(13.0, 400.0))
         .key("game-folder-path")
@@ -841,6 +1055,7 @@ fn folder_card(app: &RadApp, game: &CatalogGame, current_dir: Option<&str>) -> E
         .padding(8.0)
         .radius(7.0)
         .fill(p.bg)
+        .color(p.text)
         .border(1.0, p.border)
         .placeholder("Например: D:\\Games\\Slime Rancher", p.muted)
         .on_edit(|s: &mut RadApp| &mut s.path_edit);
@@ -848,6 +1063,7 @@ fn folder_card(app: &RadApp, game: &CatalogGame, current_dir: Option<&str>) -> E
     let mut actions = Vec::new();
     if game.steam_appid.is_some() {
         actions.push(button(
+            app,
             "find-steam-game",
             "Найти через Steam",
             false,
@@ -878,6 +1094,7 @@ fn folder_card(app: &RadApp, game: &CatalogGame, current_dir: Option<&str>) -> E
     {
         let browse_game_id = game_id.clone();
         actions.push(button(
+            app,
             "browse-game-folder",
             "Выбрать папку…",
             false,
@@ -893,35 +1110,39 @@ fn folder_card(app: &RadApp, game: &CatalogGame, current_dir: Option<&str>) -> E
         ));
     }
     actions.push(button(
+        app,
         "save-game-folder",
         "Сохранить путь",
         true,
         move |s, _| s.save_game_path(&game_id),
     ));
 
-    card([
-        label("Папка игры", 15.0, 700.0, p.text),
-        label(
-            current_dir
-                .map(|path| format!("Найдена: {path}"))
-                .unwrap_or_else(|| {
-                    "Не найдена — укажите путь вручную или найдите игру через Steam.".to_owned()
-                }),
-            12.5,
-            400.0,
-            if current_dir.is_some() {
-                p.green
-            } else {
-                p.muted
-            },
-        ),
-        path_input,
-        row().w_full().gap(8.0).children(actions),
-    ])
+    card(
+        app,
+        [
+            label("Папка игры", 15.0, 700.0, p.text),
+            label(
+                current_dir
+                    .map(|path| format!("Найдена: {path}"))
+                    .unwrap_or_else(|| {
+                        "Не найдена — укажите путь вручную или найдите игру через Steam.".to_owned()
+                    }),
+                12.5,
+                400.0,
+                if current_dir.is_some() {
+                    p.green
+                } else {
+                    p.muted
+                },
+            ),
+            path_input,
+            row().w_full().gap(8.0).children(actions),
+        ],
+    )
 }
 
 fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_dir: bool) -> El {
-    let p = palette();
+    let p = palette(app);
     let installed = app
         .installed_for(&game.id)
         .map(|record| (record.loc_id.clone(), record.version.clone()));
@@ -987,6 +1208,7 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
             let game_title = game.title.clone();
             let localization_version = loc.version.clone();
             actions.push(button(
+                app,
                 &format!("confirm-uninstall-{key_prefix}"),
                 "Точно удалить?",
                 false,
@@ -1002,6 +1224,7 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
                 },
             ));
             actions.push(button(
+                app,
                 &format!("cancel-uninstall-{key_prefix}"),
                 "Отмена",
                 false,
@@ -1011,6 +1234,7 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
             let gid = game.id.clone();
             let lid = loc.id.clone();
             actions.push(button(
+                app,
                 &format!("uninstall-{key_prefix}"),
                 "Удалить",
                 false,
@@ -1026,6 +1250,7 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
     let download_game = game.clone();
     let download_loc = loc.clone();
     actions.push(button(
+        app,
         &format!("download-localization-{key_prefix}"),
         "Скачать архив",
         false,
@@ -1056,6 +1281,7 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
     let install_game = game.clone();
     let install_loc = loc.clone();
     actions.push(button(
+        app,
         &format!("install-localization-{key_prefix}"),
         install_label,
         true,
@@ -1081,11 +1307,165 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
         },
     ));
     rows.push(row().w_full().gap(8.0).children(actions));
-    card(rows).key(format!("localization-{key_prefix}"))
+    card(app, rows).key(format!("localization-{key_prefix}"))
+}
+
+fn theme_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
+    let selected = app.config.ui_theme == id;
+    let caption = if selected {
+        format!("✓ {title}")
+    } else {
+        title.to_owned()
+    };
+    let next = id.to_owned();
+    button(
+        app,
+        &format!("theme-{id}"),
+        &caption,
+        selected,
+        move |state, _| {
+            state.config.ui_theme = next.clone();
+            state.save_config();
+        },
+    )
+}
+
+fn accent_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
+    let p = palette(app);
+    let selected = app.config.ui_accent == id;
+    let fill = color_hex(match id {
+        "violet" => "#A884F7",
+        "cyan" => "#4CC9F0",
+        "mint" => "#51D0A5",
+        "amber" => "#F1B94E",
+        _ => "#F05A46",
+    });
+    let next = id.to_owned();
+    row()
+        .key(format!("accent-{id}"))
+        .role("button")
+        .label(format!("Акцентный цвет: {title}"))
+        .focusable(true)
+        .center_y()
+        .gap(7.0)
+        .h(36.0)
+        .px(10.0)
+        .radius(18.0)
+        .fill(if selected { p.panel } else { p.card })
+        .border(
+            if selected { 2.0 } else { 1.0 },
+            if selected { p.accent } else { p.border },
+        )
+        .hover_fill(p.panel)
+        .hover_border(p.accent)
+        .motion(style_motion(app))
+        .on_press_tx(move |state: &mut RadApp, _| {
+            state.config.ui_accent = next.clone();
+            state.save_config();
+        })
+        .child(el().size(14.0, 14.0).radius(7.0).fill(fill))
+        .child(label(title, 12.0, 600.0, p.text))
+        .child(if selected {
+            label("✓", 12.0, 800.0, p.accent)
+        } else {
+            el()
+        })
+}
+
+fn appearance_card(app: &RadApp) -> El {
+    let p = palette(app);
+    card(
+        app,
+        [
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(col().gap(3.0).children([
+                    label("Внешний вид", 17.0, 750.0, p.text),
+                    label(
+                        "Изменения сохраняются сразу на этом компьютере.",
+                        12.0,
+                        400.0,
+                        p.muted,
+                    ),
+                ]))
+                .child(label(
+                    if app.config.reduce_motion {
+                        "Анимации сокращены"
+                    } else {
+                        "Плавные переходы включены"
+                    },
+                    11.0,
+                    600.0,
+                    p.accent,
+                )),
+            label("ТЕМА", 10.0, 800.0, p.muted),
+            row().w_full().gap(8.0).children([
+                theme_choice(app, "dark", "Обсидиан"),
+                theme_choice(app, "midnight", "Полночь"),
+                theme_choice(app, "light", "Светлая"),
+            ]),
+            label("АКЦЕНТНЫЙ ЦВЕТ", 10.0, 800.0, p.muted),
+            row().w_full().gap(8.0).children([
+                accent_choice(app, "ember", "Коралл"),
+                accent_choice(app, "violet", "Ирис"),
+                accent_choice(app, "cyan", "Лазурь"),
+                accent_choice(app, "mint", "Мята"),
+                accent_choice(app, "amber", "Янтарь"),
+            ]),
+            label("ПЛОТНОСТЬ И АНИМАЦИИ", 10.0, 800.0, p.muted),
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(button(
+                    app,
+                    "density-comfortable",
+                    if app.config.compact_ui {
+                        "Просторный"
+                    } else {
+                        "✓ Просторный"
+                    },
+                    !app.config.compact_ui,
+                    |state, _| {
+                        state.config.compact_ui = false;
+                        state.save_config();
+                    },
+                ))
+                .child(button(
+                    app,
+                    "density-compact",
+                    if app.config.compact_ui {
+                        "✓ Компактный"
+                    } else {
+                        "Компактный"
+                    },
+                    app.config.compact_ui,
+                    |state, _| {
+                        state.config.compact_ui = true;
+                        state.save_config();
+                    },
+                ))
+                .child(button(
+                    app,
+                    "toggle-reduced-motion",
+                    if app.config.reduce_motion {
+                        "Включить анимации"
+                    } else {
+                        "Уменьшить анимации"
+                    },
+                    false,
+                    |state, _| {
+                        state.config.reduce_motion = !state.config.reduce_motion;
+                        state.save_config();
+                    },
+                )),
+        ],
+    )
 }
 
 fn settings_view(app: &RadApp) -> El {
-    let p = palette();
+    let p = palette(app);
     let catalog_input = text_input(&app.catalog_url_edit, TextStyle::new(13.0, 400.0))
         .key("catalog-url")
         .label("URL каталога")
@@ -1095,6 +1475,7 @@ fn settings_view(app: &RadApp) -> El {
         .padding(8.0)
         .radius(7.0)
         .fill(p.bg)
+        .color(p.text)
         .border(1.0, p.border)
         .placeholder("https://…/manifest.json", p.muted)
         .on_edit(|s: &mut RadApp| &mut s.catalog_url_edit);
@@ -1107,6 +1488,7 @@ fn settings_view(app: &RadApp) -> El {
         .padding(8.0)
         .radius(7.0)
         .fill(p.bg)
+        .color(p.text)
         .border(1.0, p.border)
         .placeholder("Например: C:\\Program Files (x86)\\Steam", p.muted)
         .on_edit(|s: &mut RadApp| &mut s.steam_root_edit);
@@ -1144,6 +1526,7 @@ fn settings_view(app: &RadApp) -> El {
         ),
     ];
     paths.push(button(
+        app,
         "open-project-repository",
         "Открыть GitHub RadApp",
         false,
@@ -1153,9 +1536,10 @@ fn settings_view(app: &RadApp) -> El {
     ));
     col()
         .w_full()
-        .gap(10.0)
+        .gap(if app.config.compact_ui { 8.0 } else { 12.0 })
         .child(label("Настройки", 24.0, 750.0, p.text))
-        .child(card([
+        .child(appearance_card(app))
+        .child(card(app, [
             label("Каталог русификаторов", 15.0, 700.0, p.text),
             label(
                 "URL файла manifest.json. После сохранения RadApp загрузит каталог заново.",
@@ -1166,7 +1550,7 @@ fn settings_view(app: &RadApp) -> El {
             catalog_input,
             row()
                 .gap(8.0)
-                .child(button(
+                .child(button(app,
                     "save-settings",
                     "Сохранить и обновить",
                     true,
@@ -1176,14 +1560,14 @@ fn settings_view(app: &RadApp) -> El {
                         s.refresh_catalog();
                     },
                 ))
-                .child(button("reset-catalog", "Сбросить URL", false, |s, _| {
+                .child(button(app, "reset-catalog", "Сбросить URL", false, |s, _| {
                     s.catalog_url_edit = TextEdit::new(crate::paths::DEFAULT_CATALOG_URL);
                     s.config.catalog_url = crate::paths::DEFAULT_CATALOG_URL.to_owned();
                     s.save_config();
                     s.refresh_catalog();
                 })),
         ]))
-        .child(card([
+        .child(card(app, [
             label("Steam", 15.0, 700.0, p.text),
             label(
                 "Необязательный путь к папке Steam. Если поле пустое, RadApp проверит стандартные пути и библиотеки Steam.",
@@ -1192,16 +1576,16 @@ fn settings_view(app: &RadApp) -> El {
                 p.muted,
             ),
             steam_input,
-            button("save-steam-path", "Сохранить настройки", false, |s, _| {
+            button(app, "save-steam-path", "Сохранить настройки", false, |s, _| {
                 s.sync_settings_edits();
                 s.save_config();
             }),
         ]))
-        .child(card([
+        .child(card(app, [
             label("Данные приложения", 15.0, 700.0, p.text),
             col().w_full().gap(4.0).children(paths),
         ]))
-        .child(card([
+        .child(card(app, [
             label("О RadApp", 15.0, 700.0, p.text),
             label(
                 format!(
@@ -1212,14 +1596,14 @@ fn settings_view(app: &RadApp) -> El {
                 400.0,
                 p.muted,
             ),
-            button("about-repository", "Buqet/RadApp на GitHub", false, |_, tx| {
+            button(app, "about-repository", "Buqet/RadApp на GitHub", false, |_, tx| {
                 let _ = tx.open_url("https://github.com/Buqet/RadApp");
             }),
         ]))
 }
 
 fn bottom_bar(app: &RadApp) -> El {
-    let p = palette();
+    let p = palette(app);
     let mut children = Vec::new();
     if let Some(task) = &app.task {
         let size = 180.0;
