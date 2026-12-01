@@ -92,7 +92,13 @@ fn presence_transition(app: &RadApp) -> Transition {
     if app.config.reduce_motion {
         Transition::none()
     } else {
-        Transition::offset(0.0, 10.0).combined(Transition::opacity())
+        Transition::scale(0.975)
+            .combined(Transition::offset(0.0, 14.0))
+            .combined(Transition::opacity())
+            .springs(rune::SpringPair::with_exit_ratio(
+                rune::Spring::new(0.42, 0.12),
+                0.82,
+            ))
     }
 }
 
@@ -100,7 +106,7 @@ fn style_motion(app: &RadApp) -> Spring {
     if app.config.reduce_motion {
         Spring::NONE
     } else {
-        Spring::new(0.22, 0.0)
+        Spring::new(0.34, 0.1)
     }
 }
 
@@ -120,16 +126,9 @@ fn card(app: &RadApp, children: impl IntoIterator<Item = El>) -> El {
         .padding(if compact { 12.0 } else { 18.0 })
         .fill(p.card)
         .radius(if compact { 14.0 } else { 18.0 })
-        .border(1.0, p.border)
-        .shadow(
-            8.0,
-            30.0,
-            rune::Color::BLACK.alpha(if app.config.ui_theme == "light" {
-                0.07
-            } else {
-                0.28
-            }),
-        )
+        .border(1.0, p.border.alpha(0.5))
+        .hover_fill(p.card.mix(rune::Color::WHITE, 0.045))
+        .press_scale(if app.config.reduce_motion { 1.0 } else { 0.992 })
         .continuous_corners()
         .motion(style_motion(app))
         .transition(presence_transition(app))
@@ -158,12 +157,21 @@ where
         .h(if app.config.compact_ui { 36.0 } else { 42.0 })
         .px(if app.config.compact_ui { 14.0 } else { 18.0 })
         .center()
-        .radius(12.0)
+        .radius(14.0)
         .fill(fill)
-        .border(1.0, if primary { p.accent } else { p.border })
-        .hover_fill(fill.mix(rune::Color::WHITE, if primary { 0.11 } else { 0.05 }))
-        .press_fill(fill.mix(rune::Color::BLACK, 0.14))
-        .hover_border(p.accent.mix(rune::Color::WHITE, 0.20))
+        .border(
+            1.0,
+            if primary {
+                p.accent.alpha(0.7)
+            } else {
+                p.border.alpha(0.48)
+            },
+        )
+        .hover_fill(fill.mix(rune::Color::WHITE, if primary { 0.16 } else { 0.09 }))
+        .press_fill(fill.mix(rune::Color::BLACK, 0.17))
+        .hover_border(p.accent.alpha(0.72))
+        .press_scale(if app.config.reduce_motion { 1.0 } else { 0.965 })
+        .press_offset(0.0, 1.0)
         .motion(style_motion(app))
         .transition(presence_transition(app))
         .on_press_tx(action)
@@ -242,12 +250,18 @@ where
         .border(
             1.0,
             if active {
-                p.accent.alpha(0.24)
+                p.accent.alpha(0.17)
             } else {
                 p.panel
             },
         )
-        .hover_fill(if active { active_fill } else { p.card })
+        .hover_fill(if active {
+            p.accent.alpha(0.17)
+        } else {
+            p.card.mix(rune::Color::WHITE, 0.055)
+        })
+        .press_scale(if app.config.reduce_motion { 1.0 } else { 0.98 })
+        .press_offset(0.0, 1.0)
         .motion(style_motion(app))
         .transition(presence_transition(app))
         .on_press_tx(action)
@@ -297,7 +311,6 @@ fn sidebar(app: &RadApp) -> El {
         .padding(16.0)
         .gap(15.0)
         .fill(p.panel)
-        .border(1.0, p.border)
         .child(brand_logo(app))
         .child(
             col()
@@ -331,7 +344,7 @@ fn sidebar(app: &RadApp) -> El {
                 .padding(13.0)
                 .radius(15.0)
                 .fill(p.card)
-                .border(1.0, p.border)
+                .border(1.0, p.border.alpha(0.32))
                 .child(label("МОЯ БИБЛИОТЕКА", 9.0, 800.0, p.muted))
                 .child(row().w_full().justify_between().children([
                     col().gap(2.0).children([
@@ -472,11 +485,17 @@ fn catalog_hero(app: &RadApp) -> El {
         .key("catalog-hero")
         .w_full()
         .h(244.0)
-        .fill(p.card)
+        .gradient(p.card.mix(p.accent, 0.035), p.card)
+        .radial_gradient(
+            [0.84, 0.16],
+            390.0,
+            [(0.0, p.accent.alpha(0.10)), (1.0, p.accent.alpha(0.0))],
+        )
         .radius(22.0)
-        .border(1.0, p.border)
-        .shadow(10.0, 32.0, rune::Color::BLACK.alpha(0.36))
+        .border(1.0, p.border.alpha(0.45))
+        .shadow(7.0, 22.0, rune::Color::BLACK.alpha(0.24))
         .clip_rounded(22.0)
+        .hover_fill(p.card.mix(p.accent, 0.055))
         .motion(style_motion(app))
         .transition(presence_transition(app))
         .child(
@@ -655,8 +674,10 @@ fn metric_block(app: &RadApp, index: &str, value: &str, title: &str) -> El {
         .gap(4.0)
         .padding(12.0)
         .radius(14.0)
-        .fill(p.panel)
-        .border(1.0, p.border)
+        .fill(p.panel.mix(rune::Color::WHITE, 0.018))
+        .border(1.0, p.border.alpha(0.38))
+        .hover_fill(p.panel.mix(p.accent, 0.025))
+        .motion(style_motion(app))
         .child(label(index, 8.0, 800.0, p.accent_text))
         .child(label(value, 22.0, 850.0, p.text))
         .child(label(title, 8.0, 800.0, p.muted))
@@ -675,7 +696,7 @@ fn catalog_rail(app: &RadApp) -> El {
                 .padding(15.0)
                 .radius(16.0)
                 .fill(p.panel)
-                .border(1.0, p.border)
+                .border(1.0, p.border.alpha(0.38))
                 .child(label("INSTALL PIPELINE", 8.5, 800.0, p.accent_text))
                 .child(label(
                     "Чистая установка.\nПолный контроль.",
@@ -701,7 +722,7 @@ fn catalog_rail(app: &RadApp) -> El {
                 .padding(15.0)
                 .radius(16.0)
                 .gradient(p.accent.mix(p.panel, 0.88), p.panel)
-                .border(1.0, p.accent.alpha(0.28))
+                .border(1.0, p.accent.alpha(0.16))
                 .child(label("LOCAL DROP", 8.5, 800.0, p.accent_text))
                 .child(label("Есть свой перевод?", 15.0, 750.0, p.text))
                 .child(label(
@@ -1669,6 +1690,7 @@ fn accent_choice(app: &RadApp, id: &'static str, title: &'static str) -> El {
         )
         .hover_fill(p.panel)
         .hover_border(p.accent_text)
+        .press_scale(if app.config.reduce_motion { 1.0 } else { 0.97 })
         .motion(style_motion(app))
         .on_press_tx(move |state: &mut RadApp, _| {
             state.config.ui_accent = next.clone();
@@ -2021,7 +2043,7 @@ fn bottom_bar(app: &RadApp) -> El {
         .justify_between()
         .gap(12.0)
         .fill(p.panel)
-        .border(1.0, p.border)
+        .border(1.0, p.border.alpha(0.34))
         .child(col().grow(1.0).children(children))
         .child(row().center_y().gap(12.0).children(summary_children))
 }
