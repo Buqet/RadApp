@@ -30,13 +30,13 @@ fn palette(app: &RadApp) -> Palette {
     let color = |value| rune::color::hex(value).expect("valid RadApp palette color");
     let (bg, panel, card, border, text, muted) = match app.config.ui_theme.as_str() {
         "midnight" => (
-            "#071018", "#0C1921", "#10232B", "#1D3A3D", "#EFF7F2", "#99ADB0",
+            "#071018", "#0C1921", "#10232B", "#1D3A3D", "#EFF7F2", "#B3C0BF",
         ),
         "light" => (
-            "#F3F6F1", "#FFFFFF", "#FFFFFF", "#D9E2D9", "#17221B", "#64736B",
+            "#F3F6F1", "#FFFFFF", "#FFFFFF", "#D9E2D9", "#17221B", "#526157",
         ),
         _ => (
-            "#090D10", "#0E1418", "#141D21", "#25343A", "#F1F5EF", "#99A6A5",
+            "#090D10", "#0E1418", "#141D21", "#25343A", "#F1F5EF", "#B3C0BF",
         ),
     };
     let accent = match app.config.ui_accent.as_str() {
@@ -315,7 +315,7 @@ fn sidebar(app: &RadApp) -> El {
         .child(
             col()
                 .gap(3.0)
-                .child(label("GAME LOCALIZATION SYSTEM", 8.5, 800.0, p.accent_text))
+                .child(label("ЛОКАЛИЗАЦИИ ДЛЯ ИГР", 9.5, 800.0, p.accent_text))
                 .child(label("Библиотека переводов", 11.5, 500.0, p.muted)),
         )
         .child(el().w_full().h(1.0).fill(p.border))
@@ -349,11 +349,11 @@ fn sidebar(app: &RadApp) -> El {
                 .child(row().w_full().justify_between().children([
                     col().gap(2.0).children([
                         label(local_count, 23.0, 800.0, p.text),
-                        label("ПАКЕТЫ", 8.0, 800.0, p.muted),
+                        label("ПАКЕТЫ", 9.0, 800.0, p.muted),
                     ]),
                     col().gap(2.0).children([
                         label(installed_count, 23.0, 800.0, p.accent_text),
-                        label("УСТАНОВЛЕНО", 8.0, 800.0, p.muted),
+                        label("УСТАНОВЛЕНО", 9.0, 800.0, p.muted),
                     ]),
                 ]))
                 .child(
@@ -361,14 +361,14 @@ fn sidebar(app: &RadApp) -> El {
                         .center_y()
                         .gap(7.0)
                         .child(el().size(7.0, 7.0).radius(4.0).fill(status.1))
-                        .child(label(status.0, 8.0, 800.0, status.1)),
+                        .child(label(status.0, 9.0, 800.0, status.1)),
                 ),
         )
         .child(
             col()
                 .gap(4.0)
-                .child(label("ЗАЩИЩЁННАЯ УСТАНОВКА", 8.0, 800.0, p.muted))
-                .child(label("HTTPS   ·   SHA-256   ·   ОТКАТ", 9.0, 700.0, p.text)),
+                .child(label("ЗАЩИЩЁННАЯ УСТАНОВКА", 9.0, 800.0, p.muted))
+                .child(label("HTTPS   ·   SHA-256   ·   ОТКАТ", 9.5, 700.0, p.text)),
         )
 }
 
@@ -398,10 +398,7 @@ fn top_bar(app: &RadApp) -> El {
             "Настрой рабочее пространство",
         )
     } else {
-        (
-            "RADAPP   /   GAME LOCALIZATION HUB",
-            "Твоя игровая библиотека",
-        )
+        ("RADAPP   /   БИБЛИОТЕКА ИГР", "Твоя игровая библиотека")
     };
     let search = text_input(&app.search_edit, TextStyle::new(14.0, 400.0))
         .key("search")
@@ -421,31 +418,23 @@ fn top_bar(app: &RadApp) -> El {
     if !settings {
         actions = actions.child(search);
     }
-    actions = actions
-        .child(button(
-            app,
-            "refresh-catalog",
-            "Обновить",
-            false,
-            |s, _| s.refresh_catalog(),
-        ))
-        .child(button(
-            app,
-            "toggle-settings",
-            if settings {
-                "Назад в каталог"
+    actions = actions.child(button(
+        app,
+        "toggle-settings",
+        if settings {
+            "Назад в каталог"
+        } else {
+            "Настройки"
+        },
+        settings,
+        |s, _| {
+            s.view = if s.view == View::Settings {
+                View::Catalog
             } else {
-                "Настройки"
-            },
-            settings,
-            |s, _| {
-                s.view = if s.view == View::Settings {
-                    View::Catalog
-                } else {
-                    View::Settings
-                };
-            },
-        ));
+                View::Settings
+            };
+        },
+    ));
 
     row()
         .key("radapp-header")
@@ -466,6 +455,12 @@ fn top_bar(app: &RadApp) -> El {
 
 fn catalog_hero(app: &RadApp) -> El {
     let p = palette(app);
+    let has_games = app
+        .manifest
+        .as_ref()
+        .is_some_and(|manifest| !manifest.games.is_empty())
+        || !app.local_games.is_empty();
+    let hero_height = if has_games { 148.0 } else { 188.0 };
     let art = if let Some(image) = &app.hero_image {
         el().key("hero-key-art")
             .absolute(0.0, 0.0)
@@ -486,7 +481,7 @@ fn catalog_hero(app: &RadApp) -> El {
     row()
         .key("catalog-hero")
         .w_full()
-        .h(244.0)
+        .h(hero_height)
         .fill(p.card)
         .radius(22.0)
         .border(1.0, p.border.alpha(0.45))
@@ -517,13 +512,18 @@ fn catalog_hero(app: &RadApp) -> El {
                 .grow(1.0)
                 .h_full()
                 .justify_between()
-                .padding(22.0)
+                .padding(if has_games { 18.0 } else { 20.0 })
                 .child(
                     row()
                         .center_y()
                         .gap(7.0)
                         .child(el().size(7.0, 7.0).radius(4.0).fill(p.accent))
-                        .child(label("GAME LANGUAGE, UNLOCKED", 9.0, 800.0, p.accent_text)),
+                        .child(label(
+                            "ИГРАЙ БЕЗ ЯЗЫКОВЫХ БАРЬЕРОВ",
+                            10.0,
+                            800.0,
+                            p.accent_text,
+                        )),
                 )
                 .child(label("Играй.\nНа своём языке.", 31.0, 850.0, p.text))
                 .child(label(
@@ -532,30 +532,16 @@ fn catalog_hero(app: &RadApp) -> El {
                     450.0,
                     p.muted,
                 ))
-                .child(
-                    row()
-                        .center_y()
-                        .gap(8.0)
-                        .child(button(
-                            app,
-                            "hero-refresh-catalog",
-                            "Синхронизировать",
-                            true,
-                            |state, _| state.refresh_catalog(),
-                        ))
-                        .child(button(
-                            app,
-                            "hero-open-games",
-                            "Каталог переводов",
-                            false,
-                            |_, tx| {
-                                let _ = tx.open_url("https://github.com/Buqet/RadApp");
-                            },
-                        )),
-                )
+                .child(row().center_y().gap(8.0).child(button(
+                    app,
+                    "hero-refresh-catalog",
+                    "Синхронизировать",
+                    true,
+                    |state, _| state.refresh_catalog(),
+                )))
                 .child(label(
                     "HTTPS   ·   SHA-256   ·   БЭКАП ПЕРЕД ЗАПИСЬЮ",
-                    8.0,
+                    9.5,
                     800.0,
                     p.muted,
                 )),
@@ -564,23 +550,8 @@ fn catalog_hero(app: &RadApp) -> El {
 
 fn catalog_view(app: &RadApp) -> El {
     let p = palette(app);
-    let remote_games = app
-        .manifest
-        .as_ref()
-        .map_or(0, |manifest| manifest.games.len());
-    let localizations = app
-        .manifest
-        .as_ref()
-        .map_or(0, |manifest| manifest.total_localizations());
     let mut local_sections = Vec::new();
-    if app.local_games.is_empty() {
-        local_sections.push(label(
-            "Встроенные пакеты пока не добавлены",
-            12.0,
-            500.0,
-            p.muted,
-        ));
-    } else {
+    if !app.local_games.is_empty() {
         let query = app.search_edit.text.trim().to_lowercase();
         let games = app
             .local_games
@@ -635,21 +606,6 @@ fn catalog_view(app: &RadApp) -> El {
         .w_full()
         .gap(15.0)
         .child(catalog_hero(app))
-        .child(row().key("catalog-metrics").w_full().gap(9.0).children([
-            metric_block(app, "01", &remote_games.to_string(), "ИГР В КАТАЛОГЕ"),
-            metric_block(
-                app,
-                "02",
-                &app.local_games.len().to_string(),
-                "ЛОКАЛЬНЫХ ПАКЕТОВ",
-            ),
-            metric_block(
-                app,
-                "03",
-                &app.installed.len().to_string(),
-                &format!("УСТАНОВЛЕНО  ·  {localizations} ПЕРЕВОДОВ"),
-            ),
-        ]))
         .child(
             row()
                 .key("catalog-columns")
@@ -667,32 +623,15 @@ fn catalog_view(app: &RadApp) -> El {
                                 .justify_between()
                                 .child(col().gap(2.0).children([
                                     label("Игровая библиотека", 19.0, 800.0, p.text),
-                                    label("Переводы, готовые к установке", 11.0, 400.0, p.muted),
+                                    label("Переводы, готовые к установке", 12.5, 400.0, p.muted),
                                 ]))
-                                .child(label("ОБЗОР   /   01", 9.0, 800.0, p.accent_text)),
+                                .child(label("КАТАЛОГ ИГР", 10.5, 800.0, p.accent_text)),
                         )
                         .children(local_sections)
                         .child(remote_catalog_view(app)),
                 )
                 .child(catalog_rail(app)),
         )
-}
-
-fn metric_block(app: &RadApp, index: &str, value: &str, title: &str) -> El {
-    let p = palette(app);
-    col()
-        .key(format!("metric-{index}"))
-        .grow(1.0)
-        .gap(4.0)
-        .padding(12.0)
-        .radius(14.0)
-        .fill(p.panel.mix(rune::Color::WHITE, 0.018))
-        .border(1.0, p.border.alpha(0.38))
-        .hover_fill(p.panel.mix(p.accent, 0.025))
-        .motion(style_motion(app))
-        .child(label(index, 8.0, 800.0, p.accent_text))
-        .child(label(value, 22.0, 850.0, p.text))
-        .child(label(title, 8.0, 800.0, p.muted))
 }
 
 fn catalog_rail(app: &RadApp) -> El {
@@ -704,12 +643,12 @@ fn catalog_rail(app: &RadApp) -> El {
         .child(
             col()
                 .w_full()
-                .gap(11.0)
-                .padding(15.0)
+                .gap(9.0)
+                .padding(13.0)
                 .radius(16.0)
                 .fill(p.panel)
                 .border(1.0, p.border.alpha(0.38))
-                .child(label("INSTALL PIPELINE", 8.5, 800.0, p.accent_text))
+                .child(label("БЕЗОПАСНАЯ УСТАНОВКА", 9.5, 800.0, p.accent_text))
                 .child(label(
                     "Чистая установка.\nПолный контроль.",
                     16.0,
@@ -717,25 +656,25 @@ fn catalog_rail(app: &RadApp) -> El {
                     p.text,
                 ))
                 .child(label(
-                    "Никаких скриптов — только проверенные файлы и безопасный откат.",
+                    "Проверенные файлы и безопасный откат. Без скриптов.",
                     10.5,
                     400.0,
                     p.muted,
                 ))
                 .child(el().w_full().h(1.0).fill(p.border))
-                .child(label("01   HTTPS-ИСТОЧНИК", 8.0, 800.0, p.text))
-                .child(label("02   SHA-256", 8.0, 800.0, p.text))
-                .child(label("03   БЭКАП + ОТКАТ", 8.0, 800.0, p.text)),
+                .child(label("01   HTTPS-ИСТОЧНИК", 9.0, 800.0, p.text))
+                .child(label("02   SHA-256", 9.0, 800.0, p.text))
+                .child(label("03   БЭКАП + ОТКАТ", 9.0, 800.0, p.text)),
         )
         .child(
             col()
                 .w_full()
-                .gap(9.0)
-                .padding(15.0)
+                .gap(7.0)
+                .padding(13.0)
                 .radius(16.0)
                 .gradient(p.accent.mix(p.panel, 0.88), p.panel)
                 .border(1.0, p.accent.alpha(0.16))
-                .child(label("LOCAL DROP", 8.5, 800.0, p.accent_text))
+                .child(label("СВОЙ ПЕРЕВОД", 9.5, 800.0, p.accent_text))
                 .child(label("Есть свой перевод?", 15.0, 750.0, p.text))
                 .child(label(
                     "Добавь игру в Games/ и встрои рецепт установки в сборку.",
@@ -871,18 +810,18 @@ fn remote_catalog_view(app: &RadApp) -> El {
         return col();
     };
     if manifest.games.is_empty() {
-        return card(app, [
-            label("Каталог пока пуст", 18.0, 700.0, p.text),
-            label(
-                "Добавьте игры и русификаторы в localizations/manifest.json, затем обновите каталог.",
-                13.0,
-                400.0,
-                p.muted,
-            ),
-            button(app, "open-repository", "Открыть репозиторий", false, |_, tx| {
-                let _ = tx.open_url("https://github.com/Buqet/RadApp");
-            }),
-        ]);
+        return card(
+            app,
+            [
+                label("Пока нет игр", 18.0, 700.0, p.text),
+                label(
+                    "Нажмите «Синхронизировать» в баннере, чтобы загрузить каталог.",
+                    14.0,
+                    400.0,
+                    p.muted,
+                ),
+            ],
+        );
     }
 
     let games = manifest.search(app.search_edit.text.trim());
@@ -1993,7 +1932,7 @@ fn bottom_bar(app: &RadApp) -> El {
                             String::new()
                         }
                     ),
-                    11.5,
+                    12.5,
                     400.0,
                     p.muted,
                 )),
@@ -2017,26 +1956,37 @@ fn bottom_bar(app: &RadApp) -> El {
                 .child(label(&toast.text, 12.0, 400.0, p.muted)),
         );
     } else {
-        children.push(label("●  СИСТЕМА ГОТОВА", 9.0, 800.0, p.green));
+        children.push(label("●  СИСТЕМА ГОТОВА", 11.0, 800.0, p.green));
     }
 
     let summary = if let Some(manifest) = &app.manifest {
-        format!(
-            "{} · {}",
-            plural_ru(manifest.games.len(), "игра", "игры", "игр"),
-            plural_ru(
-                manifest.total_localizations(),
-                "русификатор",
-                "русификатора",
-                "русификаторов"
+        if manifest.games.is_empty()
+            && app
+                .toast
+                .as_ref()
+                .is_some_and(|toast| !toast.error && toast.text == "Каталог пуст")
+        {
+            String::new()
+        } else if manifest.games.is_empty() {
+            "Каталог пуст".to_owned()
+        } else {
+            format!(
+                "{} · {}",
+                plural_ru(manifest.games.len(), "игра", "игры", "игр"),
+                plural_ru(
+                    manifest.total_localizations(),
+                    "русификатор",
+                    "русификатора",
+                    "русификаторов"
+                )
             )
-        )
+        }
     } else if app.catalog_error.is_some() {
         "каталог не загружен".to_owned()
     } else {
         String::new()
     };
-    let mut summary_children = vec![label(summary, 11.5, 400.0, p.muted)];
+    let mut summary_children = vec![label(summary, 12.5, 500.0, p.muted)];
     if !app.installed.is_empty() {
         summary_children.push(label(
             format!("Установлено: {}", app.installed.len()),

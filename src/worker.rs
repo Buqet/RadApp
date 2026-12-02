@@ -92,10 +92,12 @@ fn handle_job(client: &reqwest::blocking::Client, paths: &Paths, ev: &Sender<Eve
                 let games = m.games.len();
                 let locs = m.total_localizations();
                 let _ = ev.send(Event::CatalogLoaded(Box::new(m)));
-                let _ = ev.send(Event::Info(format!(
-                    "Каталог загружен: {} русификаторов для {}",
-                    locs, games
-                )));
+                let status = if games == 0 {
+                    "Каталог пуст".to_owned()
+                } else {
+                    format!("Каталог загружен: {locs} русификаторов для {games}")
+                };
+                let _ = ev.send(Event::Info(status));
             }
             Err(e) => {
                 let _ = ev.send(Event::CatalogError(format!(
