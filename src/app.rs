@@ -6,7 +6,7 @@ use crate::manifest::{CatalogGame, Manifest};
 use crate::paths::{Config, Paths};
 use crate::steam;
 use crate::worker::{self, Event, Job};
-use rune::{AppHandle, Image, ImageCache, TextEdit, Waker};
+use rune::{AppHandle, Image, ImageCache, ImageLimits, TextEdit, Waker};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -45,6 +45,8 @@ pub struct RadApp {
     pub logo_image: Option<Image>,
     pub hero_image: Option<Image>,
     pub cover_images: HashMap<String, Image>,
+    pub remote_cover_images: HashMap<String, Image>,
+    pending_remote_covers: HashMap<String, Vec<u8>>,
     image_cache: Option<ImageCache>,
     pub catalog_error: Option<String>,
     pub installed: Vec<InstalledRecord>,
@@ -62,6 +64,15 @@ pub struct RadApp {
     pub confirm_uninstall: Option<(String, String)>,
     job_tx: Sender<Job>,
     event_rx: Option<Receiver<Event>>,
+}
+
+const REMOTE_COVER_LIMITS: ImageLimits = ImageLimits::new()
+    .with_max_side(4096)
+    .with_max_pixels(16_777_216)
+    .with_max_alloc(64 * 1024 * 1024);
+
+fn load_remote_cover(cache: &ImageCache, bytes: &[u8]) -> Image {
+    cache.load_scaled_with_limits(bytes, 180.0, 2.0, REMOTE_COVER_LIMITS)
 }
 
 impl RadApp {
@@ -83,6 +94,8 @@ impl RadApp {
             logo_image: None,
             hero_image: None,
             cover_images: HashMap::new(),
+            remote_cover_images: HashMap::new(),
+            pending_remote_covers: HashMap::new(),
             image_cache: None,
             catalog_error: None,
             installed,
@@ -119,6 +132,10 @@ impl RadApp {
             .iter()
             .map(|game| (game.id.clone(), cache.load_scaled(game.cover, 180.0, 2.0)))
             .collect();
+        for (game_id, bytes) in std::mem::take(&mut self.pending_remote_covers) {
+            self.remote_cover_images
+                .insert(game_id, load_remote_cover(&cache, bytes.as_slice()));
+        }
         self.image_cache = Some(cache);
     }
 
@@ -167,8 +184,31 @@ impl RadApp {
     fn apply_event(&mut self, event: Event) {
         match event {
             Event::CatalogLoaded(manifest) => {
+                let covers = manifest
+                    .games
+                    .iter()
+                    .filter_map(|game| {
+                        game.cover
+                            .as_ref()
+                            .map(|url| (game.id.clone(), url.clone()))
+                    })
+                    .take(16)
+                    .collect::<Vec<_>>();
                 self.manifest = Some(*manifest);
                 self.catalog_error = None;
+                self.remote_cover_images.clear();
+                self.pending_remote_covers.clear();
+                for (game_id, url) in covers {
+                    self.send_job(Job::FetchCover { game_id, url });
+                }
+            }
+            Event::CoverLoaded { game_id, bytes } => {
+                if let Some(cache) = self.image_cache.as_ref() {
+                    let image = load_remote_cover(cache, &bytes);
+                    self.remote_cover_images.insert(game_id, image);
+                } else {
+                    self.pending_remote_covers.insert(game_id, bytes);
+                }
             }
             Event::CatalogError(text) => {
                 self.catalog_error = Some(text.clone());

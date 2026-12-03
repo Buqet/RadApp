@@ -51,6 +51,9 @@ pub struct CatalogGame {
     pub id: String,
     /// Отображаемое название игры.
     pub title: String,
+    /// Необязательный HTTPS URL обложки для карточки каталога.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// Steam AppID — по нему RadApp ищет папку игры автоматически.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam_appid: Option<u32>,
@@ -70,6 +73,9 @@ pub struct Localization {
     pub id: String,
     /// Отображаемая версия.
     pub version: String,
+    /// Версия игры, с которой совместим этот русификатор (необязательно).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_version: Option<String>,
     /// Дополнение к названию (необязательно).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -122,6 +128,20 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         if !game_ids.insert(game.id.clone()) {
             return Err(format!("в каталоге дублируется id игры «{}»", game.id));
         }
+        if let Some(cover) = &game.cover {
+            let url = reqwest::Url::parse(cover)
+                .map_err(|e| format!("некорректный URL обложки для «{}»: {e}", game.id))?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return Err(format!(
+                    "обложка для «{}» должна иметь HTTPS URL без учётных данных",
+                    game.id
+                ));
+            }
+        }
         let mut loc_ids = std::collections::HashSet::new();
         for loc in &game.localizations {
             if loc.url.trim().is_empty() {
@@ -167,6 +187,7 @@ mod tests {
         {
           "id": "1.4.4",
           "version": "1.4.4",
+          "game_version": "1.4+",
           "title": "ZoG DK",
           "url": "https://github.com/Buqet/RadApp/releases/download/slime-rancher-1.4.4/slime-rancher-rus-1.4.4.zip",
           "format": "zip",
@@ -205,10 +226,30 @@ mod tests {
         let zip_loc = &g.localizations[0];
         assert_eq!(zip_loc.format, ArchiveFormat::Zip);
         assert_eq!(zip_loc.version, "1.4.4");
+        assert_eq!(zip_loc.game_version.as_deref(), Some("1.4+"));
 
         let raw_loc = &g.localizations[1];
         assert_eq!(raw_loc.format, ArchiveFormat::Raw);
         assert_eq!(raw_loc.install_path.as_deref(), Some("data/strings.txt"));
+    }
+
+    #[test]
+    fn cover_url_must_use_https() {
+        let valid = SAMPLE.replace(
+            "\"title\": \"Slime Rancher\",",
+            "\"title\": \"Slime Rancher\",\n      \"cover\": \"https://example.com/cover.jpg\",",
+        );
+        let manifest = parse_manifest(&valid).expect("HTTPS cover URL is accepted");
+        assert_eq!(
+            manifest.games[0].cover.as_deref(),
+            Some("https://example.com/cover.jpg")
+        );
+
+        let invalid = valid.replace(
+            "https://example.com/cover.jpg",
+            "http://example.com/cover.jpg",
+        );
+        assert!(parse_manifest(&invalid).is_err());
     }
 
     #[test]

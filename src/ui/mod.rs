@@ -301,7 +301,25 @@ fn sidebar(app: &RadApp) -> El {
     } else {
         ("РАБОЧЕЕ СОСТОЯНИЕ", p.green)
     };
-    let local_count = app.local_games.len().to_string();
+    let remote_count = app
+        .manifest
+        .as_ref()
+        .map_or(0, |manifest| manifest.games.len());
+    let embedded_only = app
+        .local_games
+        .iter()
+        .filter(|game| {
+            app.manifest
+                .as_ref()
+                .is_none_or(|manifest| manifest.game(&game.id).is_none())
+        })
+        .count();
+    let game_count = if app.manifest.is_some() {
+        remote_count + embedded_only
+    } else {
+        app.local_games.len()
+    }
+    .to_string();
     let installed_count = app.installed.len().to_string();
 
     col()
@@ -348,8 +366,8 @@ fn sidebar(app: &RadApp) -> El {
                 .child(label("МОЯ БИБЛИОТЕКА", 9.0, 800.0, p.muted))
                 .child(row().w_full().justify_between().children([
                     col().gap(2.0).children([
-                        label(local_count, 23.0, 800.0, p.text),
-                        label("ПАКЕТЫ", 9.0, 800.0, p.muted),
+                        label(game_count, 23.0, 800.0, p.text),
+                        label("ИГРЫ", 9.0, 800.0, p.muted),
                     ]),
                     col().gap(2.0).children([
                         label(installed_count, 23.0, 800.0, p.accent_text),
@@ -460,7 +478,7 @@ fn catalog_hero(app: &RadApp) -> El {
         .as_ref()
         .is_some_and(|manifest| !manifest.games.is_empty())
         || !app.local_games.is_empty();
-    let hero_height = if has_games { 148.0 } else { 188.0 };
+    let hero_height = if has_games { 112.0 } else { 188.0 };
     let art = if let Some(image) = &app.hero_image {
         el().key("hero-key-art")
             .absolute(0.0, 0.0)
@@ -506,13 +524,50 @@ fn catalog_hero(app: &RadApp) -> El {
                     ],
                 ),
         )
-        .child(
+        .child(if has_games {
+            let syncing = app
+                .task
+                .as_ref()
+                .is_some_and(|task| task.label == "Загрузка каталога");
             col()
                 .key("catalog-hero-copy")
                 .grow(1.0)
                 .h_full()
                 .justify_between()
-                .padding(if has_games { 18.0 } else { 20.0 })
+                .padding(16.0)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(7.0)
+                        .child(el().size(7.0, 7.0).radius(4.0).fill(p.accent))
+                        .child(label("БИБЛИОТЕКА ПЕРЕВОДОВ", 9.5, 800.0, p.accent_text)),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .gap(12.0)
+                        .child(label("Играй на своём языке.", 25.0, 850.0, p.text))
+                        .child(button(
+                            app,
+                            "hero-refresh-catalog",
+                            if syncing {
+                                "Синхронизируем…"
+                            } else {
+                                "Синхронизировать"
+                            },
+                            !syncing,
+                            |state, _| state.refresh_catalog(),
+                        )),
+                )
+        } else {
+            col()
+                .key("catalog-hero-copy")
+                .grow(1.0)
+                .h_full()
+                .justify_between()
+                .padding(20.0)
                 .child(
                     row()
                         .center_y()
@@ -532,20 +587,30 @@ fn catalog_hero(app: &RadApp) -> El {
                     450.0,
                     p.muted,
                 ))
-                .child(row().center_y().gap(8.0).child(button(
+                .child(button(
                     app,
                     "hero-refresh-catalog",
-                    "Синхронизировать",
-                    true,
+                    if app
+                        .task
+                        .as_ref()
+                        .is_some_and(|task| task.label == "Загрузка каталога")
+                    {
+                        "Синхронизируем…"
+                    } else {
+                        "Синхронизировать"
+                    },
+                    !app.task
+                        .as_ref()
+                        .is_some_and(|task| task.label == "Загрузка каталога"),
                     |state, _| state.refresh_catalog(),
-                )))
+                ))
                 .child(label(
                     "HTTPS   ·   SHA-256   ·   БЭКАП ПЕРЕД ЗАПИСЬЮ",
                     9.5,
                     800.0,
                     p.muted,
-                )),
-        )
+                ))
+        })
 }
 
 fn catalog_view(app: &RadApp) -> El {
@@ -636,67 +701,44 @@ fn catalog_view(app: &RadApp) -> El {
 
 fn catalog_rail(app: &RadApp) -> El {
     let p = palette(app);
-    col()
-        .key("catalog-side-notes")
-        .w(214.0)
-        .gap(12.0)
-        .child(
-            col()
-                .w_full()
-                .gap(9.0)
-                .padding(13.0)
-                .radius(16.0)
-                .fill(p.panel)
-                .border(1.0, p.border.alpha(0.38))
-                .child(label("БЕЗОПАСНАЯ УСТАНОВКА", 9.5, 800.0, p.accent_text))
-                .child(label(
-                    "Чистая установка.\nПолный контроль.",
-                    16.0,
-                    750.0,
-                    p.text,
-                ))
-                .child(label(
-                    "Проверенные файлы и безопасный откат. Без скриптов.",
-                    10.5,
-                    400.0,
-                    p.muted,
-                ))
-                .child(el().w_full().h(1.0).fill(p.border))
-                .child(label("01   HTTPS-ИСТОЧНИК", 9.0, 800.0, p.text))
-                .child(label("02   SHA-256", 9.0, 800.0, p.text))
-                .child(label("03   БЭКАП + ОТКАТ", 9.0, 800.0, p.text)),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(7.0)
-                .padding(13.0)
-                .radius(16.0)
-                .gradient(p.accent.mix(p.panel, 0.88), p.panel)
-                .border(1.0, p.accent.alpha(0.16))
-                .child(label("СВОЙ ПЕРЕВОД", 9.5, 800.0, p.accent_text))
-                .child(label("Есть свой перевод?", 15.0, 750.0, p.text))
-                .child(label(
-                    "Добавь игру в Games/ и встрои рецепт установки в сборку.",
-                    10.5,
-                    400.0,
-                    p.muted,
-                ))
-                .child(button(
-                    app,
-                    "open-games-guide",
-                    "Как добавить игру",
-                    false,
-                    |_, tx| {
-                        let _ = tx.open_url("https://github.com/Buqet/RadApp/tree/main/Games");
-                    },
-                )),
-        )
+    col().key("catalog-side-notes").w(214.0).gap(12.0).child(
+        col()
+            .w_full()
+            .gap(9.0)
+            .padding(13.0)
+            .radius(16.0)
+            .fill(p.panel)
+            .border(1.0, p.border.alpha(0.38))
+            .child(label("БЕЗОПАСНАЯ УСТАНОВКА", 9.5, 800.0, p.accent_text))
+            .child(label(
+                "Чистая установка.\nПолный контроль.",
+                16.0,
+                750.0,
+                p.text,
+            ))
+            .child(label(
+                "Проверенные файлы и безопасный откат. Без скриптов.",
+                10.5,
+                400.0,
+                p.muted,
+            ))
+            .child(el().w_full().h(1.0).fill(p.border))
+            .child(label("01   HTTPS-ИСТОЧНИК", 9.0, 800.0, p.text))
+            .child(label("02   SHA-256", 9.0, 800.0, p.text))
+            .child(label("03   БЭКАП + ОТКАТ", 9.0, 800.0, p.text)),
+    )
 }
 
 fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
     let p = palette(app);
     let id = game.id.clone();
+    let installed = app.installed_for(&game.id);
+    let installed_version = installed.map(|record| record.version.clone());
+    let update_available = installed.is_some_and(|record| {
+        game.localizations.iter().any(|localization| {
+            localization.id == record.loc_id && localization.version != record.version
+        })
+    });
     let game_versions = game
         .localizations
         .iter()
@@ -726,14 +768,41 @@ fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
             p.muted,
         ),
     ];
-    if let Some(record) = app.installed_for(&game.id) {
+    if update_available {
+        let old_version = installed_version.as_deref().unwrap_or("?");
+        let latest = game
+            .localizations
+            .iter()
+            .find(|localization| {
+                installed.is_some_and(|record| {
+                    localization.id == record.loc_id && localization.version != record.version
+                })
+            })
+            .map(|localization| localization.version.as_str())
+            .unwrap_or("?");
         details.push(label(
-            format!("Установлен перевод v{}", record.version),
+            format!("Обновление · v{old_version} → v{latest}"),
+            12.5,
+            700.0,
+            p.yellow,
+        ));
+    } else if let Some(version) = installed_version.as_deref() {
+        details.push(label(
+            format!("Установлено · v{version}"),
             12.5,
             600.0,
             p.green,
         ));
+    } else {
+        details.push(label("Не установлено", 12.5, 600.0, p.muted));
     }
+    let action_label = if update_available {
+        "Обновить"
+    } else if installed.is_some() {
+        "Управление"
+    } else {
+        "Выбрать перевод"
+    };
     card(
         app,
         [row()
@@ -746,7 +815,7 @@ fn local_game_card(app: &RadApp, game: &LocalGame) -> El {
             .child(button(
                 app,
                 &format!("open-local-game-{}", game.id),
-                "Открыть →",
+                action_label,
                 true,
                 move |state, _| {
                     let selected = state
@@ -838,22 +907,30 @@ fn remote_catalog_view(app: &RadApp) -> El {
         .gap(8.0)
         .children(games.into_iter().map(|game| {
             let game_id = game.id.clone();
-            let installed = app.installed_for(&game.id).map(|r| r.version.clone());
+            let installed = app.installed_for(&game.id);
+            let installed_record = installed.cloned();
+            let update_version = installed.and_then(|record| {
+                game.localizations
+                    .iter()
+                    .find(|localization| {
+                        localization.id == record.loc_id && localization.version != record.version
+                    })
+                    .map(|localization| localization.version.clone())
+            });
+            let update_available = update_version.is_some();
+            let compatible_versions = game
+                .localizations
+                .iter()
+                .filter_map(|localization| localization.game_version.as_deref())
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>();
             let mut details = vec![
                 label(&game.title, 17.0, 700.0, p.text),
                 label(
-                    format!(
-                        "{}{}{}",
-                        game.publisher.as_deref().unwrap_or(""),
-                        if game.publisher.is_some() && game.steam_appid.is_some() {
-                            " · "
-                        } else {
-                            ""
-                        },
-                        game.steam_appid
-                            .map(|id| format!("Steam AppID {id}"))
-                            .unwrap_or_default()
-                    ),
+                    game.note
+                        .clone()
+                        .or_else(|| game.publisher.clone())
+                        .unwrap_or_else(|| "Перевод для игры".to_owned()),
                     12.5,
                     400.0,
                     p.muted,
@@ -861,36 +938,69 @@ fn remote_catalog_view(app: &RadApp) -> El {
                 label(
                     plural_ru(
                         game.localizations.len(),
-                        "русификатор",
-                        "русификатора",
-                        "русификаторов",
+                        "вариант перевода",
+                        "варианта перевода",
+                        "вариантов перевода",
                     ),
                     12.5,
                     400.0,
                     p.muted,
                 ),
             ];
-            if let Some(version) = installed {
+            if !compatible_versions.is_empty() {
+                let versions = compatible_versions
+                    .iter()
+                    .map(|version| format!("v{version}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 details.push(label(
-                    format!("Установлен v{version}"),
+                    format!("Совместимость: {versions}"),
+                    12.5,
+                    500.0,
+                    p.accent_text,
+                ));
+            }
+            if let Some(version) = update_version {
+                let old_version = installed_record
+                    .as_ref()
+                    .map(|record| record.version.as_str())
+                    .unwrap_or("?");
+                details.push(label(
+                    format!("Обновление · v{old_version} → v{version}"),
+                    12.5,
+                    700.0,
+                    p.yellow,
+                ));
+            } else if let Some(record) = installed_record.as_ref() {
+                details.push(label(
+                    format!("Установлено · v{}", record.version),
                     12.5,
                     600.0,
                     p.green,
                 ));
+            } else {
+                details.push(label("Не установлено", 12.5, 600.0, p.muted));
             }
+            let action_label = if update_available {
+                "Обновить"
+            } else if installed_record.is_some() {
+                "Управление"
+            } else {
+                "Выбрать перевод"
+            };
             card(
                 app,
                 [row()
                     .key(format!("game-row-{}", game.id))
                     .w_full()
                     .center_y()
-                    .justify_between()
                     .gap(12.0)
-                    .children(details)
+                    .child(game_cover(app, game))
+                    .child(col().grow(1.0).gap(4.0).children(details))
                     .child(button(
                         app,
                         &format!("open-game-{}", game.id),
-                        "Открыть →",
+                        action_label,
                         true,
                         move |s, _| {
                             if let Some(game) =
@@ -902,6 +1012,34 @@ fn remote_catalog_view(app: &RadApp) -> El {
                     ))],
             )
         }))
+}
+
+fn game_mark(app: &RadApp, title: &str) -> El {
+    let p = palette(app);
+    let initials = title
+        .split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect::<String>();
+    el().size(54.0, 66.0)
+        .center()
+        .radius(12.0)
+        .gradient(p.accent.mix(p.panel, 0.62), p.panel)
+        .border(1.0, p.accent.alpha(0.2))
+        .child(label(initials, 17.0, 850.0, p.accent_text))
+}
+
+fn game_cover(app: &RadApp, game: &CatalogGame) -> El {
+    if let Some(image) = app.remote_cover_images.get(&game.id) {
+        el().key(format!("remote-cover-{}", game.id))
+            .size(54.0, 66.0)
+            .radius(12.0)
+            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+            .clip_rounded(12.0)
+    } else {
+        game_mark(app, &game.title)
+    }
 }
 
 fn local_game_view(app: &RadApp, game_id: &str) -> El {
@@ -1469,6 +1607,14 @@ fn localization_card(app: &RadApp, game: &CatalogGame, loc: &Localization, have_
     if let Some(date) = loc.date.as_deref() {
         metadata.push(label(format!("Дата: {date}"), 12.0, 400.0, p.muted));
     }
+    if let Some(game_version) = loc.game_version.as_deref() {
+        metadata.push(label(
+            format!("Совместимость: v{game_version}"),
+            12.0,
+            500.0,
+            p.accent_text,
+        ));
+    }
     if let Some(version) = other_version {
         metadata.push(label(
             format!("Установлена другая версия: v{version}"),
@@ -1871,6 +2017,24 @@ fn settings_view(app: &RadApp) -> El {
             col().w_full().gap(4.0).children(paths),
         ]))
         .child(card(app, [
+            label("Для авторов переводов", 15.0, 700.0, p.text),
+            label(
+                "Свой пакет можно добавить в Games/ и встроить в сборку RadApp. Это раздел для авторов, а не обычная установка переводов.",
+                12.5,
+                400.0,
+                p.muted,
+            ),
+            button(
+                app,
+                "open-games-guide",
+                "Инструкция по пакетам Games",
+                false,
+                |_, tx| {
+                    let _ = tx.open_url("https://github.com/Buqet/RadApp/tree/main/Games");
+                },
+            ),
+        ]))
+        .child(card(app, [
             label("О RadApp", 15.0, 700.0, p.text),
             label(
                 format!(
@@ -1986,15 +2150,7 @@ fn bottom_bar(app: &RadApp) -> El {
     } else {
         String::new()
     };
-    let mut summary_children = vec![label(summary, 12.5, 500.0, p.muted)];
-    if !app.installed.is_empty() {
-        summary_children.push(label(
-            format!("Установлено: {}", app.installed.len()),
-            11.5,
-            600.0,
-            p.accent_text,
-        ));
-    }
+    let summary_children = vec![label(summary, 12.5, 500.0, p.muted)];
 
     row()
         .key("radapp-footer")

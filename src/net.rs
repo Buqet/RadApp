@@ -38,6 +38,51 @@ pub fn fetch_text(client: &reqwest::blocking::Client, url: &str) -> Result<Strin
         .map_err(|e| format!("не удалось прочитать ответ: {e}"))
 }
 
+/// Загрузить небольшую HTTPS-обложку с жёстким лимитом размера.
+pub fn fetch_cover(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("некорректный URL обложки: {e}"))?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("обложка должна иметь HTTPS URL без учётных данных".into());
+    }
+    let response = client
+        .get(parsed)
+        .send()
+        .map_err(|e| format!("сеть: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("сервер вернул {}", response.status()));
+    }
+    if response.url().scheme() != "https" {
+        return Err("сервер перенаправил обложку на адрес без HTTPS".into());
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes)
+    {
+        return Err(format!("обложка превышает лимит {max_bytes} байт"));
+    }
+
+    let mut bytes = Vec::new();
+    response
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("не удалось прочитать обложку: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("обложка превышает лимит {max_bytes} байт"));
+    }
+    if bytes.is_empty() {
+        return Err("получен пустой файл обложки".into());
+    }
+    Ok(bytes)
+}
+
 struct CountingWriter<W: Write, F: FnMut(u64, Option<u64>)> {
     inner: W,
     total: Option<u64>,

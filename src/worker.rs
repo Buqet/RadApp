@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Job {
     /// Загрузить каталог русификаторов.
     FetchCatalog { url: String },
+    /// Скачать обложку игры в отдельном фоновом потоке.
+    FetchCover { game_id: String, url: String },
     /// Скачать архив русификатора (без установки).
     Download {
         url: String,
@@ -44,6 +46,8 @@ pub struct LocalInstall {
 pub enum Event {
     /// Каталог загружен и разобран.
     CatalogLoaded(Box<Manifest>),
+    /// Обложка игры скачана с ограниченным размером.
+    CoverLoaded { game_id: String, bytes: Vec<u8> },
     /// Ошибка загрузки каталога.
     CatalogError(String),
     /// Фаза текущей задачи («Скачивание…», «Распаковка…» и т. п.).
@@ -75,8 +79,11 @@ pub fn spawn(paths: Paths, _config: Config) -> WorkerHandle {
         .spawn(move || {
             let client = net::http_client();
             for job in job_rx {
+                let task_finishes = !matches!(&job, Job::FetchCover { .. });
                 handle_job(&client, &paths, &event_tx, job);
-                let _ = event_tx.send(Event::TaskFinished);
+                if task_finishes {
+                    let _ = event_tx.send(Event::TaskFinished);
+                }
             }
         });
     WorkerHandle {
@@ -105,6 +112,18 @@ fn handle_job(client: &reqwest::blocking::Client, paths: &Paths, ev: &Sender<Eve
                 )));
             }
         },
+
+        Job::FetchCover { game_id, url } => {
+            let client = client.clone();
+            let events = ev.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("radapp-cover-{game_id}"))
+                .spawn(move || {
+                    if let Ok(bytes) = net::fetch_cover(&client, &url, 4 * 1024 * 1024) {
+                        let _ = events.send(Event::CoverLoaded { game_id, bytes });
+                    }
+                });
+        }
 
         Job::Download { url, dest, sha256 } => {
             let _ = ev.send(Event::Phase("Скачивание архива…".into()));
